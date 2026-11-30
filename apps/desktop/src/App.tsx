@@ -848,14 +848,14 @@ export default function App() {
     [fg],
   );
 
-  // 기본 파일 탐색기로 불렸을 때 — 켤 때 받은 폴더 · 켜 둔 앱이 다시 불려 받은 폴더(Rust `fd-open`)를 새 탭으로 연다. 주 창만.
+  // 기본 파일 탐색기로 불렸을 때 — 켤 때 받은 폴더(주 창) · 켜 둔 앱이 다시 불려 받은 폴더(Rust `fd-open`)를 새 탭으로 연다.
   //   2026.11.30 : 설정 › 열기 › 「기본 파일 탐색기」. 지난 탭은 그대로 두고 받은 폴더를 앞에 세운다.
   //   지난 탭을 불러오기 전에 온 것은 모아 두었다가 다 불러온 뒤 연다 — 먼저 열면 지난 탭을 되살리며 덮인다.
+  //   2026.11.30 리뷰 : 주 창을 닫고 떼어 낸 창만 남았을 때는 그 창이 받는다. 이 창 앞으로 보낸 것만 듣는다 (전역으로 들으면 모든 창이 같이 연다).
   const [incoming, setIncoming] = useState<string[]>([]);
   useEffect(() => {
-    if (!IS_MAIN) return;
-    api.launchPath().then((p) => p && setIncoming((xs) => [...xs, p])).catch(() => {});
-    const un = listen<string>("fd-open", (ev) => setIncoming((xs) => [...xs, ev.payload]));
+    if (IS_MAIN) api.launchPath().then((p) => p && setIncoming((xs) => [...xs, p])).catch(() => {});
+    const un = getCurrentWindow().listen<string>("fd-open", (ev) => setIncoming((xs) => [...xs, ev.payload]));
     return () => {
       un.then((f) => f());
     };

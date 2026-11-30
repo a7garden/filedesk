@@ -1092,9 +1092,8 @@ struct ExplorerStatus {
 fn explorer_status() -> ExplorerStatus {
     let s = fd_shell::explorer::status();
     let me = std::env::current_exe().ok();
-    let other_exe = s.exe.filter(|e| s.on && me.as_ref().is_none_or(|m| !Path::new(e).eq(m.as_path())));
-    let dev_build = me.is_some_and(|m| m.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target")));
-    ExplorerStatus { on: s.on, other_exe, dev_build }
+    let other_exe = s.exe.filter(|e| s.on && me.as_ref().is_none_or(|m| !fd_shell::explorer::same_exe(e, m)));
+    ExplorerStatus { on: s.on, other_exe, dev_build: is_dev_build() }
 }
 
 #[tauri::command]
@@ -1108,7 +1107,12 @@ fn set_default_explorer(on: bool) -> CmdResult<ExplorerStatus> {
     Ok(explorer_status())
 }
 
-/// 켤 때 받은 폴더 — 기본 파일 탐색기로 불렸을 때 명령 `"filedesk.exe" "%1"` 의 경로. 주 창이 처음 그릴 때 한 번 가져간다.
+/// 저장소 빌드(`target\debug` · `target\release`)로 켰는가.
+fn is_dev_build() -> bool {
+    std::env::current_exe().is_ok_and(|m| m.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target")))
+}
+
+/// 켤 때 받은 폴더 — 기본 파일 탐색기로 불렸을 때 명령 `"filedesk.exe" "%1"` 의 경로. 처음 그리는 창이 한 번 가져간다.
 #[derive(Default)]
 struct LaunchPath(Mutex<Option<String>>);
 
@@ -1117,22 +1121,28 @@ fn launch_path(state: tauri::State<LaunchPath>) -> Option<String> {
     state.0.lock().ok()?.take()
 }
 
-/// 실행 인자에서 열 폴더. 파일을 받으면 그 파일이 든 폴더. `-` 로 시작하는 것(설치기 · 갱신 깃발)은 건너뛴다.
+/// 실행 인자에서 열 폴더. 파일을 받으면 그 파일이 든 폴더.
+/// 절대경로(드라이브 · UNC)만 받는다 — `--profile work` 같은 깃발의 값이 지금 폴더 아래 같은 이름 폴더와 맞아 탭으로 열리지 않게 (2026.11.30 리뷰).
 /// 드라이브는 `"C:\"` 로 오는데 명령줄 풀이 규칙에서 끝의 `\"` 가 따옴표 글자로 읽혀 `C:"` 가 된다 — 따옴표를 떼고 `\` 를 되붙인다.
-fn launch_arg(args: &[String], cwd: &str) -> Option<String> {
-    let a = args.iter().find(|a| !a.starts_with('-'))?.trim().trim_end_matches('"');
-    let a = if a.len() == 2 && a.ends_with(':') { format!("{a}\\") } else { a.to_string() };
-    let p = Path::new(&a);
-    let p = if p.is_relative() { Path::new(cwd).join(p) } else { p.to_path_buf() };
-    let dir = if p.is_dir() { p } else { p.parent().filter(|d| d.is_dir())?.to_path_buf() };
-    Some(dir.to_string_lossy().into_owned())
+fn launch_arg(args: &[String]) -> Option<String> {
+    args.iter().find_map(|a| {
+        let a = a.trim().trim_end_matches('"');
+        let a = if a.len() == 2 && a.ends_with(':') { format!("{a}\\") } else { a.to_string() };
+        let p = Path::new(&a);
+        if !p.is_absolute() {
+            return None;
+        }
+        let dir = if p.is_dir() { p.to_path_buf() } else { p.parent().filter(|d| d.is_dir())?.to_path_buf() };
+        Some(dir.to_string_lossy().into_owned())
+    })
 }
 
-/// 이미 켜진 filedesk 가 다시 불렸을 때 — 받은 폴더를 주 창 새 탭으로 열고, 주 창을 앞으로 올린다. 폴더 없이(Win+E) 불리면 올리기만 한다.
-fn on_second_launch(app: &AppHandle, argv: Vec<String>, cwd: String) {
-    let Some(w) = app.get_webview_window("main") else { return };
-    if let Some(p) = launch_arg(argv.get(1..).unwrap_or_default(), &cwd) {
-        let _ = w.emit_to("main", "fd-open", p);
+/// 이미 켜진 filedesk 가 다시 불렸을 때 — 받은 폴더를 새 탭으로 열고 그 창을 앞으로 올린다. 폴더 없이(Win+E) 불리면 올리기만 한다.
+/// 주 창이 없으면(떼어 낸 창만 남기고 닫았을 때) 남은 창이 받는다 — 주 창만 찾던 때는 폴더를 눌러도 아무것도 열리지 않았다 (2026.11.30 리뷰).
+fn on_second_launch(app: &AppHandle, argv: Vec<String>, _cwd: String) {
+    let Some(w) = app.get_webview_window("main").or_else(|| app.webview_windows().into_values().next()) else { return };
+    if let Some(p) = launch_arg(argv.get(1..).unwrap_or_default()) {
+        let _ = w.emit_to(w.label(), "fd-open", p);
     }
     let _ = w.unminimize();
     let _ = w.show();
@@ -1336,14 +1346,25 @@ fn percent_encode(s: &str) -> String {
 }
 
 pub fn run() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-    tauri::Builder::default()
-        // 맨 먼저 단다 — 두 번째로 켠 앱은 여기서 앞의 앱에 인자를 넘기고 바로 끝난다 (플러그인 안내)
-        .plugin(tauri_plugin_single_instance::init(on_second_launch))
+    // args() 는 유니코드로 못 바꾸는 인자(짝 없는 서로게이트가 든 폴더 이름 — NTFS 는 허락한다)에서 앱을 죽인다. 폴더를 열 때마다 경로가 인자로 오므로 args_os 로 받는다 (2026.11.30 리뷰).
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    // 제거기가 부른다 (installer-hooks.nsh) — 이 exe 를 가리키는 기본 탐색기 등록만 되돌리고 창 없이 끝난다.
+    if args.iter().any(|a| a == "--reset-explorer") {
+        if let Ok(me) = std::env::current_exe() {
+            let _ = fd_shell::explorer::reset_for(Some(&me));
+        }
+        return;
+    }
+    let mut builder = tauri::Builder::default();
+    // 단일 실행 — 맨 먼저 단다. 두 번째로 켠 앱은 여기서 앞의 앱에 인자를 넘기고 바로 끝난다 (플러그인 안내).
+    // 저장소 빌드는 빼고 설치본에만 — 같은 식별자라 설치본을 켜 둔 채 `bun tauri dev` · e2e 시험을 띄우면 바로 꺼졌다 (2026.11.30 리뷰).
+    if !is_dev_build() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(on_second_launch));
+    }
+    builder
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .manage(LaunchPath(Mutex::new(launch_arg(&args, &cwd))))
+        .manage(LaunchPath(Mutex::new(launch_arg(&args))))
         .manage(WatchState::default())
         .manage(index::IndexHub::default())
         .on_window_event(|w, ev| {
@@ -1482,7 +1503,11 @@ mod tests {
 
     #[test]
     fn launch_args() {
-        let a = |v: &[&str]| launch_arg(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), r"C:\");
+        let a = |v: &[&str]| launch_arg(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        // 깃발의 값 · 상대 경로는 폴더로 보지 않는다 (지금 폴더가 C:\ 여도 `Windows` 를 열지 않는다)
+        assert_eq!(a(&["--profile", "Windows"]), None);
+        assert_eq!(a(&["--profile", "Windows", r"C:\Users"]).as_deref(), Some(r"C:\Users"));
+        assert_eq!(a(&["C:Windows"]), None);
         assert_eq!(a(&["C:\""]).as_deref(), Some(r"C:\"));
         assert_eq!(a(&["C:"]).as_deref(), Some(r"C:\"));
         assert_eq!(a(&["--updated", r"C:\Windows"]).as_deref(), Some(r"C:\Windows"));

@@ -99,7 +99,11 @@ export default function SettingsPanel(props: Props) {
         setExplorer(s);
         setExplorerMsg(on ? "폴더 · 드라이브 · Win+E 를 filedesk 가 엶" : "Windows 탐색기로 되돌림");
       })
-      .catch((e) => setExplorerMsg(errText(e)));
+      .catch((e) => {
+        setExplorerMsg(errText(e));
+        // 반쯤 바뀌었을 수 있다 (폴더는 썼는데 드라이브에서 실패) — 레지스트리 그대로를 다시 읽어 보인다
+        api.explorerStatus().then(setExplorer).catch(() => {});
+      });
   };
 
   useEffect(() => {

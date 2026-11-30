@@ -5,36 +5,17 @@
 ; 조용한 제거(업데이트가 지난 판을 지울 때)에는 묻지도 지우지도 않는다 — 업데이트 뒤에도 서비스는 그대로 돈다.
 ; 2026.11.12 : 처음 씀.
 ;
-; 기본 파일 탐색기(설정 › 열기 › 기본 탐색기)를 켜 두었으면 폴더 · 드라이브 · Win+E 를 Windows 탐색기로 되돌린다 (fd-shell explorer.rs 의 disable 과 같은 일).
+; 기본 파일 탐색기(설정 › 열기 › 기본 탐색기)를 켜 두었으면 폴더 · 드라이브 · Win+E 를 켜기 전으로 되돌린다.
 ; 남겨 두면 폴더를 두 번 눌러도 지운 filedesk.exe 를 불러 아무것도 열리지 않는다 — 그래서 조용한 제거에서도 한다.
 ; 업데이트(/UPDATE · 설치기 안의 $UpdateMode)에서만 건너뛴다. 설치 자리가 같아 새 판이 같은 exe 를 다시 깔고, 되돌리면 업데이트할 때마다 설정이 풀린다.
-; 2026.11.30 : 처음 씀.
-
-!macro FILEDESK_RESTORE_EXPLORER CLASS
-  ReadRegStr $0 HKCU "Software\Classes\${CLASS}\shell" ""
-  ${If} $0 == "filedesk"
-    ReadRegStr $1 HKCU "Software\Classes\${CLASS}\shell\filedesk" "fdPrev"
-    ${If} $1 == ""
-      DeleteRegValue HKCU "Software\Classes\${CLASS}\shell" ""
-    ${Else}
-      WriteRegStr HKCU "Software\Classes\${CLASS}\shell" "" $1
-    ${EndIf}
-  ${EndIf}
-  DeleteRegKey HKCU "Software\Classes\${CLASS}\shell\filedesk"
-!macroend
+; 되돌리기는 지우기 전의 filedesk.exe 에 맡긴다 (`--reset-explorer` · fd-shell explorer.rs 의 reset_for) — 이 설치의 exe 를 가리키는 등록만 풀고,
+; 켜기 전 값(다른 앱의 Win+E 명령 등)을 돌려놓는 규칙을 여기에 한 벌 더 두지 않으려고. 그 exe 는 창을 띄우지 않고 바로 끝난다.
+; 2026.11.30 : 처음 씀. 같은 날 리뷰에서 NSIS 로 쓴 되돌리기를 exe 호출로 바꿨다 (다른 설치를 가리키는 등록까지 지우고, 값이 든 열쇠도 지웠다).
 
 !macro NSIS_HOOK_PREUNINSTALL
   ${If} $UpdateMode <> 1
-    !insertmacro FILEDESK_RESTORE_EXPLORER "Directory"
-    !insertmacro FILEDESK_RESTORE_EXPLORER "Drive"
-    ; Win+E — 우리가 쓴 명령일 때만 (다른 앱이 덮어썼으면 그대로 둔다). 빈 윗 열쇠는 ifempty 로만 걷는다.
-    ReadRegStr $0 HKCU "Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command" ""
-    ${If} $0 == '"$INSTDIR\filedesk.exe"'
-      DeleteRegKey HKCU "Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow"
-      DeleteRegKey /ifempty HKCU "Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell"
-      DeleteRegKey /ifempty HKCU "Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"
-    ${EndIf}
-    System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+  ${AndIf} ${FileExists} "$INSTDIR\filedesk.exe"
+    ExecWait '"$INSTDIR\filedesk.exe" --reset-explorer'
   ${EndIf}
 
   IfSilent filedesk_skip_service
