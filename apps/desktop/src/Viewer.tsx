@@ -1,7 +1,8 @@
 // 앱 안 보기 — 목록 자리를 덮고 파일 하나를 연다. 닫으면(Esc · 마우스 뒤로) 그 줄로 돌아간다.
 //
 // 목차
-//   [1] 틀 — 머리(이름 · 꼴 · 상태 · 목록 · 확대 · 크게 보기 · 기본 앱으로) · 단축키
+//   [1] 틀 — 머리(이름 · 꼴 · 상태 · 목록 · 확대 · 크게 보기 · 「Excel에서 열기 ▾」) · 단축키
+//       원래 앱으로: 큰 쪽은 기본 앱 · 꺾쇠는 열 앱 고르기와 「이 꼴은 미리보기 없이 바로 열기」(OpenWith.tsx) · Ctrl+O (2026.11.30)
 //       목록: 왼쪽에 그 폴더의 파일 목록(Pane 이 그린다)을 두고 보기는 그 오른쪽으로 비킨다 (2026.11.25)
 //       확대 · 축소: Ctrl+= · Ctrl+- · Ctrl+0 · Ctrl+휠 — 모든 보기가 같은 배율(zoom)을 받는다 (글은 글자 크기, 표는 칸, 그림 · 쪽은 크기)
 //       크게 보기(F11): 나눈 칸을 그대로 둔 채 이 보기만 왼쪽 열 오른쪽 전체를 덮는다. Esc 는 먼저 크게 보기를 푼다 (2026.11.25)
@@ -22,7 +23,9 @@
 //   그 서버에 요청이 가지만, 이 앱에서 여는 md 는 대개 내 노트 · README 라 그림이 비는 쪽이 더 불편하다고 보았다.
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
-import { api, type Entry } from "./api";
+import { api, type Entry, type OpenWithApp } from "./api";
+import { OpenOutCtx } from "./assoc";
+import OpenWith, { OpenOut } from "./OpenWith";
 import { HwpView, MdEditor, PlainEditor, SlidesView } from "./preload";
 import Skeleton, { viewSkeleton } from "./Skeleton";
 import { errText, formatBytes, parentOf } from "./util";
@@ -64,6 +67,8 @@ type Props = {
   guardRef?: React.MutableRefObject<() => Promise<boolean>>;
   /** 왼쪽 파일 목록(Pane 의 .view-strip) — 켜졌는가 · 켜고 끄기. 목록은 Pane 이 그리고 보기는 그 오른쪽으로 비킨다. */
   strip?: { on: boolean; toggle: () => void };
+  /** 이 확장자를 미리보기 없이 바로 기본 앱으로 여는가 · 켜고 끄기 (ViewPrefs.directExts). */
+  direct?: { on: boolean; toggle: () => void };
 };
 
 /** 확대 단계 — 브라우저와 비슷한 눈금. */
@@ -129,6 +134,8 @@ export default function Viewer(p: Props) {
   const close = () =>
     void flush.current().then((ok) => (ok ? p.onClose() : setNote("다른 곳에서 수정됨 · 다시 읽기 또는 덮어쓰기 선택")));
   const external = () => void flush.current().then(() => api.openItem(p.target.path).catch(fail));
+  const withApp = (a: OpenWithApp) => void flush.current().then(() => api.openWith(p.target.path, a.id).catch(fail));
+  const chooseApp = () => void flush.current().then(() => api.shellVerb([p.target.path], "openas", parentOf(p.target.path) ?? "").catch(fail));
 
   /** 마크다운 속 링크 — 웹 주소는 브라우저로, 앱 안에서 볼 파일은 여기서, 나머지는 기본 앱으로. */
   const openLink = (href: string) => {
@@ -168,6 +175,10 @@ export default function Viewer(p: Props) {
         if (note) setNote("");
         else if (max) setMax(false);
         else close();
+      } else if (e.ctrlKey && !e.altKey && !e.shiftKey && lk === "o") {
+        // 원래 앱으로 — 머리 오른쪽 끝까지 가지 않고 (2026.11.30)
+        e.preventDefault();
+        external();
       } else if (e.ctrlKey && !e.altKey && lk === "s") {
         e.preventDefault();
         void flush.current();
@@ -234,9 +245,7 @@ export default function Viewer(p: Props) {
         <button className="viewer-act" onClick={() => setMax((v) => !v)} aria-pressed={max} title={max ? "칸 안으로 되돌리기 · F11 · Esc" : "이 보기만 크게 · F11"}>
           {max ? "칸으로" : "크게 보기"}
         </button>
-        <button className="viewer-act" onClick={external} title="기본 앱으로 열기">
-          기본 앱으로 열기
-        </button>
+        <OpenWith ext={p.target.ext} onDefault={external} onApp={withApp} onChoose={chooseApp} direct={p.direct ?? { on: false, toggle: () => {} }} />
       </div>
       {note && (
         <div className="viewer-bar warn" role="alert">
@@ -246,6 +255,7 @@ export default function Viewer(p: Props) {
           </button>
         </div>
       )}
+      <OpenOutCtx.Provider value={external}>
       <Suspense fallback={viewSkeleton(p.target.ext)}>
       {kind === "text" ? (
         <TextView
@@ -269,6 +279,7 @@ export default function Viewer(p: Props) {
         <ImageView target={p.target} siblings={p.siblings} setInfo={setInfo} onPick={p.onPick} active={p.active} zoom={zoom} setZoom={setZoom} />
       ) : null}
       </Suspense>
+      </OpenOutCtx.Provider>
     </div>
   );
 }
@@ -406,6 +417,7 @@ function TextView(p: {
     return (
       <div className="viewer-empty">
         <p>앱 안에서 열 수 없다. {err}</p>
+        <OpenOut ext={p.path.split(".").pop() ?? ""} />
       </div>
     );
   if (!file) return <Skeleton kind={p.md ? "md" : p.table ? "table" : "text"} />;
@@ -425,7 +437,8 @@ function TextView(p: {
       )}
       {file.skipped > 0 ? (
         <div className="viewer-bar" role="note">
-          <span>큰 파일이라 끝부분만 읽기 전용으로 표시 · 앞 {formatBytes(file.skipped)} 생략 · 전체는 「기본 앱으로 열기」</span>
+          <span>큰 파일이라 끝부분만 읽기 전용으로 표시 · 앞 {formatBytes(file.skipped)} 생략</span>
+          <OpenOut ext={p.path.split(".").pop() ?? ""}>전체 열기</OpenOut>
         </div>
       ) : (
         file.mixed && (
@@ -568,6 +581,7 @@ function ImageView(p: {
     return (
       <div className="viewer-empty">
         <p>앱에서 표시할 수 없는 그림</p>
+        <OpenOut ext={p.target.ext} />
       </div>
     );
   return (
@@ -1193,13 +1207,14 @@ function SheetView(p: { path: string; liveModified?: number; setInfo: (n: React.
     return (
       <div className="viewer-empty">
         <p>앱 안에서 열 수 없다. {err}</p>
+        <OpenOut ext={p.path.split(".").pop() ?? ""} />
       </div>
     );
   if (!sheets) return <Skeleton kind="table" />;
   return (
     <div className="viewer-sheet">
       {table && sheet?.loaded ? (
-        <TableView key={at} sheet={table} readOnly readOnlyWhy="엑셀 미리보기는 읽기 전용 · 고치기는 「기본 앱으로 열기」" findRef={p.findRef} />
+        <TableView key={at} sheet={table} readOnly readOnlyWhy="엑셀 미리보기는 읽기 전용 · 고치기는 Ctrl+O 로 원래 앱에서" findRef={p.findRef} />
       ) : (
         <Skeleton kind="table" />
       )}

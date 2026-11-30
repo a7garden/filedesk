@@ -396,6 +396,13 @@ export default function SettingsPanel(props: Props) {
               </div>
             </div>
             <div className="set-line">
+              <span className="set-label">바로 열기</span>
+              <div>
+                <SkipExts exts={view.directExts} set={(directExts) => setView((v) => ({ ...v, directExts }))} what="미리보기 없이 원래 앱으로 여는 확장자" />
+                <p className="muted set-hint">이 확장자는 두 번 누르기 · Enter 로 미리보기 없이 원래 앱이 바로 열림 · 그 밖의 파일도 Shift+Enter · Shift+두 번 누르기면 원래 앱으로</p>
+              </div>
+            </div>
+            <div className="set-line">
               <span className="set-label">시작 폴더</span>
               <div>
                 {choice(
@@ -642,7 +649,7 @@ function MiniWindow({ theme }: { theme: Theme }) {
 }
 
 /** 찾기에서 제외할 확장자 — 종류 편집과 같은 칩. 칸에 적고 Enter · 빈칸 · 쉼표로 더한다 (.lnk · *.lnk 도 받는다). 2026.11.20 더했다. */
-function SkipExts({ exts, set }: { exts: string[]; set: (x: string[]) => void }) {
+function SkipExts({ exts, set, what = "찾기에서 제외할 확장자" }: { exts: string[]; set: (x: string[]) => void; what?: string }) {
   const [text, setText] = useState("");
   const add = () => {
     const more = parseExts(text);
@@ -650,7 +657,7 @@ function SkipExts({ exts, set }: { exts: string[]; set: (x: string[]) => void })
     setText("");
   };
   return (
-    <div className="ext-chips" role="list" aria-label="찾기에서 제외할 확장자">
+    <div className="ext-chips" role="list" aria-label={what}>
       {exts.map((x) => (
         <span key={x} className="ext-chip plain" role="listitem">
           {x}
@@ -664,7 +671,7 @@ function SkipExts({ exts, set }: { exts: string[]; set: (x: string[]) => void })
         spellCheck={false}
         value={text}
         placeholder="+ 확장자"
-        aria-label="찾기에서 제외할 확장자 추가"
+        aria-label={`${what} 추가`}
         onChange={(e) => setText(e.target.value)}
         onBlur={add}
         onKeyDown={(e) => {

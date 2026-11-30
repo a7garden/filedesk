@@ -10,6 +10,8 @@
 #[cfg(windows)]
 pub mod apps;
 #[cfg(windows)]
+pub mod assoc;
+#[cfg(windows)]
 pub mod clock;
 #[cfg(windows)]
 mod com;

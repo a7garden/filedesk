@@ -234,6 +234,11 @@ fn extract(key: &str) -> Option<Vec<u8>> {
     Some(png)
 }
 
+/// 아이콘 손잡이 → PNG. 지우기(DestroyIcon)는 부른 쪽이 한다. 연결 프로그램 아이콘(assoc.rs)이 쓴다.
+pub(crate) fn hicon_png(icon: HICON) -> Option<Vec<u8>> {
+    unsafe { icon_to_png(icon).or_else(|| draw_to_png(icon)) }
+}
+
 unsafe fn icon_to_png(icon: HICON) -> Option<Vec<u8>> {
     let mut ii = ICONINFO::default();
     unsafe { GetIconInfo(icon, &mut ii) }.ok()?;

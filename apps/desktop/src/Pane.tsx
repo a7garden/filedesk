@@ -26,6 +26,8 @@
 //       2026.11.13 : 오른쪽 메뉴를 filedesk 가 그린다(ContextMenu) — 셸 메뉴는 그 「더 보기」 · Shift+오른쪽 단추 · Shift+F10
 //   [8] 앱 안 보기 — md · txt · 그림은 셸에 넘기지 않고 이 칸에서 연다 (Viewer). 그동안 목록 단축키는 쉰다
 //       왼쪽에 이 폴더의 파일 목록(viewStrip)을 두고 누르거나 ↑↓ 로 다른 파일을 바로 본다 (2026.11.25)
+//       미리보기를 건너뛰고 원래 앱으로: Shift+Enter · Shift+두 번 누르기 · 오른쪽 메뉴 「…에서 열기」 · 「연결 프로그램」,
+//       그리고 「바로 열기」로 고른 꼴(ViewPrefs.directExts)은 늘 원래 앱으로 (2026.11.30)
 //   2026.11.25 : 폴더 용량 (설정 › 목록 › 폴더 용량 표시) — 크기 칸에 하위 폴더까지 더한 용량. 폴더마다 Rust 가 훑고([1-2]), 크기 정렬에도 쓴다.
 //   2026.11.12 : 찾기 칸에 조건(`고친:3일 종류:문서 크기:>10MB` …)을 적어 거른다 — 칩으로 보이고 × 로 뗀다 · 「＋ 조건」.
 //                범위에 「모든 드라이브」(색인)를 더했다. 조건은 「스마트 폴더로 저장」하고, 왼쪽 스마트 폴더를 누르면 여기에 모아 보인다.
@@ -48,6 +50,7 @@ import TagMenu, { TagDot } from "./TagMenu";
 import type { ViewTarget } from "./Viewer";
 import Skeleton, { viewSkeleton } from "./Skeleton";
 import { Viewer, warmFor } from "./preload";
+import { appsFor, cachedApps, warmApps } from "./assoc";
 import { viewKind } from "./viewable";
 import {
   baseName,
@@ -445,6 +448,14 @@ export default function Pane(p: Props) {
     const ext = focus?.split(".").pop();
     if (!ext || !/^(hwpx?|pptx)$/i.test(ext)) return;
     const t = window.setTimeout(() => warmFor(ext), 350);
+    return () => window.clearTimeout(t);
+  }, [focus]);
+  // 연결 프로그램 목록도 머문 파일에서 미리 묻는다 — 미리보기 머리의 「Excel에서 열기」 · 오른쪽 메뉴가 기다리지 않게 (2026.11.30)
+  useEffect(() => {
+    const f = focus?.split("\\").pop() ?? "";
+    const dot = f.lastIndexOf(".");
+    if (dot <= 0) return;
+    const t = window.setTimeout(() => warmApps(f.slice(dot + 1)), 350);
     return () => window.clearTimeout(t);
   }, [focus]);
 
@@ -1044,10 +1055,13 @@ export default function Pane(p: Props) {
 
   // ───────── [4] 동작 ─────────
 
-  const openEntries = (list: Entry[]) => {
+  /** 미리보기 없이 바로 원래 앱으로 여는 꼴인가 (미리보기 머리의 펼침 · 설정 › 열기에서 고른다). */
+  const direct = (e: Entry) => !e.isDir && p.view.directExts.includes(e.ext.toLowerCase());
+  /** 연다. `app` 이면 앱 안에서 볼 수 있는 파일도 원래 앱으로 (Shift+Enter · Shift+두 번 누르기). */
+  const openEntries = (list: Entry[], app = false) => {
     if (list.length === 1 && list[0].isDir) return p.onGo(list[0].path);
     // 파일 하나를 열 때만 앱 안에서 본다. 여러 개를 고르고 Enter 면 탐색기처럼 모두 기본 앱으로
-    if (list.length === 1 && viewKind(list[0].ext)) return setViewing(list[0]);
+    if (list.length === 1 && !app && viewKind(list[0].ext) && !direct(list[0])) return setViewing(list[0]);
     for (const e of list) {
       api
         .openItem(e.path)
@@ -1239,7 +1253,7 @@ export default function Pane(p: Props) {
       .catch(report);
   const shellBackgroundMenu = () => api.backgroundMenu(path).catch(report);
 
-  const itemMenu = (e: Entry, at: { x: number; y: number }, shell = false) => {
+  const itemMenu = (e: Entry, at: { x: number; y: number }, shell = false, waited = false) => {
     let list = selectedEntries;
     if (!sel.has(e.path)) {
       selectOnly(e.path);
@@ -1248,6 +1262,15 @@ export default function Pane(p: Props) {
     const paths = list.map((x) => x.path);
     if (shell) return void shellItemMenu(paths, e);
     const one = list.length === 1;
+    // 연결 프로그램 목록을 아직 모르면 잠깐(0.25초까지) 기다렸다 그린다 — 처음 누를 때만 메뉴 모양이 다르지 않게
+    //   못 받으면 「연결 프로그램…」(Windows 고르기 창) 한 줄로 그린다
+    if (one && !e.isDir && !waited && !cachedApps(e.ext)) {
+      void Promise.race([appsFor(e.ext), new Promise((r) => window.setTimeout(r, 250))]).then(() => itemMenu(e, at, false, true));
+      return;
+    }
+    const apps = one && !e.isDir ? cachedApps(e.ext) : undefined;
+    const def = apps?.find((a) => a.default);
+    const inApp = one && !e.isDir && !!viewKind(e.ext);
     const dir = parentOf(e.path) ?? path;
     const items: CtxEntry[] = [
       {
@@ -1258,8 +1281,19 @@ export default function Pane(p: Props) {
           { icon: "trash", label: "휴지통으로", hint: "Delete", run: () => recycle(paths) },
         ],
       },
-      { label: "열기", hint: "Enter", strong: true, run: () => openEntries(list) },
+      // 2026.11.30 : 앱 안에서 볼 수 있는 파일은 「미리보기」와 「…에서 열기」를 나란히 — 무엇이 열리는지 눌러 보기 전에 안다
+      inApp
+        ? direct(e)
+          ? { label: def ? `${def.name}에서 열기` : "기본 앱으로 열기", hint: "Enter", strong: true, icon: def?.icon, run: () => openEntries(list, true) }
+          : { label: "미리보기", hint: "Enter", strong: true, run: () => openEntries(list) }
+        : { label: "열기", hint: "Enter", strong: true, run: () => openEntries(list) },
     ];
+    if (inApp)
+      items.push(
+        direct(e)
+          ? { label: "미리보기", run: () => setViewing(e) }
+          : { label: def ? `${def.name}에서 열기` : "기본 앱으로 열기", hint: "Shift+Enter", icon: def?.icon, run: () => openEntries(list, true) },
+      );
     if (one && e.isDir)
       items.push({ label: "새 탭에서 열기", run: () => p.onOpenTab(e.path) }, { label: p.split ? "옆 칸에서 열기" : "나눠서 옆에 열기", run: () => p.onOpenBeside(e.path) });
     items.push("sep", { colors: one ? colorOf(e.path) : null, pick: (c) => applyColor(paths, c) });
@@ -1269,7 +1303,21 @@ export default function Pane(p: Props) {
     if (one && editionSource(e)) items.push({ label: "새 판 내기…", run: () => menuEdition(e) });
     items.push("sep");
     // 2026.11.17 : 탐색기 첫 메뉴에 있는 「연결 프로그램」을 「더 보기」 밖으로 꺼냈다 — 매번 한 단계 더 들어가야 했다
-    if (one && !e.isDir) items.push({ label: "연결 프로그램…", run: () => api.shellVerb(paths, "openas", dir).catch(report) });
+    // 2026.11.30 : 하위 메뉴로 앱을 바로 늘어놓는다 (미리보기 머리의 펼침과 같은 목록). 목록을 못 받았으면 Windows 고르기 창 하나
+    const chooseApp = () => api.shellVerb(paths, "openas", dir).catch(report);
+    if (one && !e.isDir)
+      items.push(
+        apps?.length
+          ? {
+              label: "연결 프로그램",
+              children: [
+                ...apps.map((a) => ({ label: a.name, icon: a.icon || undefined, hint: a.default ? "기본" : undefined, run: () => (a.default ? openEntries(list, true) : api.openWith(e.path, a.id).catch(report)) })),
+                "sep" as const,
+                { label: "다른 앱 선택…", run: chooseApp },
+              ],
+            }
+          : { label: "연결 프로그램…", run: chooseApp },
+      );
     items.push(
       { label: "경로 복사", hint: "Ctrl+Shift+C", run: () => copyPaths(paths) },
       { label: "속성", hint: "Alt+Enter", run: () => api.shellVerb(paths, "properties", dir).catch(report) },
@@ -1494,7 +1542,7 @@ export default function Pane(p: Props) {
   const onRowDouble = (ev: React.MouseEvent, e: Entry) => {
     if ((ev.target as HTMLElement).closest("button")) return;
     if (singleFolder(e) || Date.now() - singleAt.current < 800) return;
-    openEntries([e]);
+    openEntries([e], ev.shiftKey);
   };
 
   // ───────── [6] 단축키 ─────────
@@ -1553,7 +1601,7 @@ export default function Pane(p: Props) {
       else if (k === "PageDown") moveFocus(isGrid ? gridCols.current * 3 : Math.floor((scrollRef.current?.clientHeight ?? 400) / rowH), e);
       else if (k === "PageUp") moveFocus(isGrid ? -gridCols.current * 3 : -Math.floor((scrollRef.current?.clientHeight ?? 400) / rowH), e);
       else if (k === "Enter" && e.altKey) api.shellVerb(selectedPaths(), "properties", path).catch(report);
-      else if (k === "Enter") openEntries(selectedEntries);
+      else if (k === "Enter") openEntries(selectedEntries, e.shiftKey);
       else if (k === "F2" && focus) startRename(focus);
       else if (ctrl && lk === "m" && focus) setMemoing(focus);
       else if (k === "Delete") recycle(selectedPaths());
@@ -2776,6 +2824,13 @@ export default function Pane(p: Props) {
           <Viewer
             target={viewing}
             strip={{ on: p.view.viewStrip, toggle: () => p.setView((v) => ({ ...v, viewStrip: !v.viewStrip })) }}
+            direct={{
+              on: p.view.directExts.includes(viewing.ext.toLowerCase()),
+              toggle: () => {
+                const x = viewing.ext.toLowerCase();
+                p.setView((v) => ({ ...v, directExts: v.directExts.includes(x) ? v.directExts.filter((y) => y !== x) : [...v.directExts, x] }));
+              },
+            }}
             siblings={nav.map((r) => r.e)}
             liveModified={entries?.find((x) => samePath(x.path, viewing.path))?.modified}
             active={p.active}

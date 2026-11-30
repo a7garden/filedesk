@@ -131,6 +131,7 @@ function withDefaults(s: Partial<Settings> | null): Settings {
       recent: s?.view?.recent !== false,
       namePeek: s?.view?.namePeek !== false,
       viewStrip: s?.view?.viewStrip !== false,
+      directExts: Array.isArray(s?.view?.directExts) ? s.view.directExts.filter((x) => typeof x === "string" && /^[a-z0-9]{1,12}$/.test(x)) : [],
       overlays: s?.view?.overlays !== false,
       links: typeof s?.view?.links === "boolean" ? s.view.links : Array.isArray(s?.links) && s.links.length > 0,
       sideFavs: s?.view?.sideFavs !== false,

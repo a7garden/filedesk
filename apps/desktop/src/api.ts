@@ -233,6 +233,9 @@ export type ViewPrefs = {
   findSkip: string[];
   /** 앱 안 보기 왼쪽에 그 폴더의 파일 목록을 둔다 — 보면서 다른 파일로 바로 옮긴다. 2026.11.25 사용자 요청 · 처음에는 켠다. */
   viewStrip: boolean;
+  /** 미리보기 없이 바로 기본 앱으로 여는 확장자 (점 없이 소문자). 미리보기 머리의 펼침 · 설정 › 열기에서 고른다.
+   *  2026.11.30 : 사용자 요청 — 엑셀처럼 늘 원래 앱에서 고치는 파일은 누를 때마다 미리보기를 거쳐 우상단 단추까지 가야 했다. */
+  directExts: string[];
 };
 export type ColKey = "ver" | "date" | "size" | "kind";
 /** 왼쪽 열 위젯 — 이 PC(타일) · 드라이브 · 즐겨찾기 · 앱 · 연결 · 색 표시 · 스마트 폴더.
@@ -278,7 +281,7 @@ export function defaultTiles(known: Place[]): Tile[] {
   return known.map((k) => ({ path: k.path, name: k.name, icon: k.name === "바탕화면" ? "desktop" : k.name === "다운로드" ? "download" : k.name === "문서" ? "docs" : "folder" }));
 }
 export const DEFAULT_VIEW: ViewPrefs = { mode: "list", dense: false, size: 1, icons: "shell", iconPack: "", thumbs: true, namePeek: true, overlays: true, hiddenCols: ["kind"], kinds: DEFAULT_KINDS, folderClick: "double",
-  sort: { key: "name", asc: true }, dirsFirst: true, editions: false, foldStart: true, sizeUnit: "kb", folderSize: false, recent: true, links: false, sideFavs: true, sideOrder: ["pc", "drives", "favs", "apps", "links", "tags", "smart"], sideOff: [], tiles: null, findSkip: ["lnk", "url", "tmp", "crdownload"], viewStrip: true };
+  sort: { key: "name", asc: true }, dirsFirst: true, editions: false, foldStart: true, sizeUnit: "kb", folderSize: false, recent: true, links: false, sideFavs: true, sideOrder: ["pc", "drives", "favs", "apps", "links", "tags", "smart"], sideOff: [], tiles: null, findSkip: ["lnk", "url", "tmp", "crdownload"], viewStrip: true, directExts: [] };
 
 export type Theme = "system" | "light" | "dark";
 /** 색 구성 — 화면 색(밝게 · 어둡게)과 따로 고른다. 구성마다 밝게 · 어둡게 값을 다 가진다 (styles.css `[data-palette]`).
@@ -304,6 +307,9 @@ export const PALETTES: { id: Palette; label: string; group: "accent" | "base"; h
 export const isPalette = (v: unknown): v is Palette => PALETTES.some((p) => p.id === v);
 
 
+/** 연결 프로그램 하나. `icon` 은 data URL (못 그리면 빈 글). 2026.11.30 더했다. */
+export type OpenWithApp = { id: string; name: string; default: boolean; icon: string };
+
 /** 셸 작업 결과. `aborted` 는 사용자가 진행 창에서 취소했거나 일부를 건너뛴 것. */
 export type Outcome = "done" | "aborted" | "skipped";
 
@@ -318,6 +324,10 @@ export const api = {
   resolveInput: (input: string, cwd: string) => invoke<string>("resolve_input", { input, cwd }),
   /** 폴더면 열지 않고 이동할 경로를 돌려준다. */
   openItem: (path: string) => invoke<string | null>("open_item", { path }),
+  /** 이 확장자(점 없이)를 열 수 있는 추천 앱 — 기본 앱이 맨 앞. 화면은 assoc.ts 로 확장자마다 기억해 쓴다. */
+  openWithList: (ext: string) => invoke<OpenWithApp[]>("open_with_list", { ext }),
+  /** 고른 앱(`openWithList` 의 id)으로 연다. */
+  openWith: (path: string, id: string) => invoke<void>("open_with", { path, id }),
   /** 셸 메뉴 (filedesk 메뉴의 「더 보기」). 돌려주는 값: `none` · `rename` · `invoked:<동사>`. */
   contextMenu: (paths: string[], dir: string) => invoke<string>("context_menu", { paths, dir }),
   backgroundMenu: (dir: string) => invoke<string>("background_menu", { dir }),

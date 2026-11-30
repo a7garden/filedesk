@@ -12,6 +12,7 @@
 // 파워포인트 보기(SlidesView)와 같은 쪽 틀 · 서식(.slide-*)을 쓴다 — 쪽 보기는 하나의 모양으로.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { engineReady, loadEngine } from "./hwpEngine";
+import { OpenOut } from "./OpenWith";
 import Skeleton from "./Skeleton";
 import { errText } from "./util";
 import { rawUrl, stripHasFocus } from "./viewable";
@@ -78,7 +79,7 @@ export default function HwpView(p: Props) {
     })().catch((e) => {
       if (gone) return;
       const t = errText(e);
-      setErr(/password|암호|encrypt/i.test(t) ? "암호가 걸린 문서 · 기본 앱으로" : /distribut|배포용/i.test(t) ? "배포용 문서는 열 수 없음 · 기본 앱으로" : `한글 문서를 읽지 못함 · ${t}`);
+      setErr(/password|암호|encrypt/i.test(t) ? "암호가 걸린 문서" : /distribut|배포용/i.test(t) ? "배포용 문서는 열 수 없음" : `한글 문서를 읽지 못함 · ${t}`);
     });
     return () => {
       gone = true;
@@ -259,6 +260,7 @@ export default function HwpView(p: Props) {
       {err && (
         <div className="viewer-bar warn" role="alert">
           <span>{err}</span>
+          <OpenOut ext={p.path.split(".").pop() ?? ""} />
         </div>
       )}
       <div className="slides-scroll" ref={scroller} tabIndex={0} onKeyDown={onKey} aria-label="쪽 · PageDown · PageUp 으로 넘기기">

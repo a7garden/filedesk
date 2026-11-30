@@ -11,6 +11,7 @@
 //   iframe 보다 가볍고, 그림 blob 주소를 그대로 쓴다.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { renderPptx, slideCss, type SlidePreview } from "./pptx";
+import { OpenOut } from "./OpenWith";
 import Skeleton from "./Skeleton";
 import { errText } from "./util";
 import { rawUrl, stripHasFocus } from "./viewable";
@@ -248,11 +249,13 @@ export default function SlidesView(p: Props) {
       {err && (
         <div className="viewer-bar warn" role="alert">
           <span>{err}</span>
+          <OpenOut ext={p.path.split(".").pop() ?? ""} />
         </div>
       )}
       {warn.length > 0 && (
         <div className="viewer-bar" role="note">
-          <span>{warn.join(" · ")}은(는) 자리만 점선으로 표시 · 정확한 모양은 기본 앱으로</span>
+          <span>{warn.join(" · ")}은(는) 자리만 점선으로 표시</span>
+          <OpenOut ext={p.path.split(".").pop() ?? ""} />
         </div>
       )}
       <div className="slides-scroll" ref={scroller} tabIndex={0} onKeyDown={onKey} aria-label="쪽 · PageDown · PageUp 으로 넘기기">

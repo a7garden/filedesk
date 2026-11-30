@@ -11,7 +11,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { TAG_COLORS, TAG_LABEL, type TagColor } from "./api";
 
 export type QuickIcon = "cut" | "copy" | "rename" | "trash";
-export type CtxItem = { label: string; hint?: string; run?: () => void; children?: CtxEntry[]; disabled?: boolean; checked?: boolean; strong?: boolean };
+/** `icon` 은 그림 주소 — 표시(✓) 자리에 그린다. 연결 프로그램의 앱 그림 (2026.11.30). */
+export type CtxItem = { label: string; hint?: string; run?: () => void; children?: CtxEntry[]; disabled?: boolean; checked?: boolean; strong?: boolean; icon?: string };
 export type CtxEntry =
   | "sep"
   | CtxItem
@@ -200,7 +201,7 @@ function Level({ x, y, flipX, items, label, close, back, focusFirst }: LevelProp
               }}
               onClick={(e) => (hasSub ? openSub(i, e.currentTarget, false) : choose(it.run))}
             >
-              <span className="pop-check">{it.checked ? "✓" : ""}</span>
+              <span className="pop-check">{it.icon ? <img className="ctx-icon" src={it.icon} alt="" draggable={false} /> : it.checked ? "✓" : ""}</span>
               <span className="ctx-label">{it.label}</span>
               {it.hint && <span className="ctx-hint">{it.hint}</span>}
               {hasSub && <span className="ctx-more" aria-hidden="true">›</span>}

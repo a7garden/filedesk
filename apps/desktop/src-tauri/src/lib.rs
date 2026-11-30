@@ -320,6 +320,54 @@ async fn open_item(window: WebviewWindow, path: String) -> CmdResult<Option<Stri
     .await?
 }
 
+#[derive(Serialize)]
+struct OpenWithOut {
+    id: String,
+    name: String,
+    default: bool,
+    /// `data:image/png;base64,…` — 앱마다 자리가 달라(스토어 앱은 그림 파일) fdicon 키로 묶지 않고 그림을 그대로 싣는다. 못 그리면 빈 글.
+    icon: String,
+}
+
+fn base64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    s
+}
+
+/// 이 확장자를 열 수 있는 추천 앱 — 미리보기 머리의 「…에서 열기」 펼침 · 오른쪽 메뉴 「연결 프로그램」. 기본 앱이 맨 앞.
+/// 2026.11.30 : 사용자 요청. 화면이 확장자마다 기억한다 — 셸에 묻는 데 수십 ms 걸린다.
+#[tauri::command]
+async fn open_with_list(ext: String) -> CmdResult<Vec<OpenWithOut>> {
+    on_sta(move || {
+        fd_shell::assoc::handlers(&ext)
+            .map(|v| {
+                v.into_iter()
+                    .map(|h| OpenWithOut {
+                        icon: h.icon.map(|b| format!("data:image/png;base64,{}", base64(&b))).unwrap_or_default(),
+                        id: h.id,
+                        name: h.name,
+                        default: h.default,
+                    })
+                    .collect()
+            })
+            .map_err(|e| e.to_string())
+    })
+    .await?
+}
+
+/// `path` 를 고른 앱(`open_with_list` 의 id)으로 연다.
+#[tauri::command]
+async fn open_with(path: String, id: String) -> CmdResult<()> {
+    on_sta(move || fd_shell::assoc::open_with(&path, &id).map_err(|e| e.to_string())).await?
+}
+
 /// 바로가기(.lnk)들이 가리키는 것 — (대상 경로, 폴더인가). 못 풀면 None.
 /// 2026.11.12 : 바로가기 아이콘을 대상의 그림으로 그리려고 더했다. filedesk 그림 설정에서 바로가기가 모두 같은 「링크」 그림이라 무엇을 가리키는지 몰랐다.
 #[tauri::command]
@@ -1283,6 +1331,8 @@ pub fn run() {
             apps_list,
             launch_app,
             open_item,
+            open_with_list,
+            open_with,
             link_targets,
             read_text,
             read_sheets,
