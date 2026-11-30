@@ -132,6 +132,20 @@ pub(crate) fn split_name(name: &str) -> (&str, &str) {
     }
 }
 
+/// 이름 머리의 발송 묶음 순번 · 별첨 번호 (`01_…` → `01` · `별첨3_…` → `별첨3`). 없으면 빈 글자.
+/// `parse` 는 이것을 키에서 떼고, 옮길 판 가리기(`docs::mark`)는 이것이 다르면 서로 다른 파일로 본다.
+pub(crate) fn order_prefix(name: &str) -> &str {
+    let stem = split_name(name).0.trim();
+    match stem.split_once('_') {
+        Some((head, rest)) if !rest.is_empty() && order_re().is_match(head.trim()) => head.trim(),
+        _ => "",
+    }
+}
+
+fn order_re() -> &'static Regex {
+    re(&RE_ORDER, r"^(\d{2}|별첨\d+)$")
+}
+
 fn split_ext(name: &str) -> (&str, String) {
     let (stem, ext) = split_name(name);
     (stem, ext.trim_start_matches('.').to_lowercase())
@@ -139,6 +153,20 @@ fn split_ext(name: &str) -> (&str, String) {
 
 pub(crate) fn valid_ymd(y: u32, m: u32, d: u32) -> bool {
     (2000..=2099).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&d)
+}
+
+/// 달마다 끝 날까지 보는 날짜 검사 — 새 판(`edition`)이 날짜 자리를 오늘로 바꿀 때만 쓴다.
+/// 2026.11.30 : `valid_ymd` 는 31일까지 모두 받아 `20260230` 도 날짜로 읽고, 새 판이 그 자리를 오늘로 바꿨다.
+///              `valid_ymd` 자체를 좁히면 이름 읽기 · 이름 제안도 바뀌어 `계획_20260229` 같은 기존 파일이 같은 문서 묶음에서 빠진다 (코드 리뷰).
+pub(crate) fn real_ymd(y: u32, m: u32, d: u32) -> bool {
+    let last = match m {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return false,
+    };
+    (2000..=2099).contains(&y) && (1..=last).contains(&d)
 }
 
 /// `20261016` · `261016` · `2026-10-16` → `20261016`
@@ -283,7 +311,7 @@ pub fn parse(name: &str) -> DocName {
     let ver_tok = re(&RE_VER_TOKEN, &format!(r"(?i)^{VER_BODY}(\(.*\))?$"));
     let paren_ver = re(&RE_PAREN_VER, &format!(r"(?i)^\({VER_BODY}\)$"));
     let edition_ko = re(&RE_EDITION_KO, r"^제?(\d+)판$");
-    let order = re(&RE_ORDER, r"^(\d{2}|별첨\d+)$");
+    let order = order_re();
     let mut time = String::new();
     let mut kept: Vec<&str> = Vec::new();
     let toks: Vec<&str> = stem.split('_').collect();

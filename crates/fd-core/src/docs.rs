@@ -88,6 +88,11 @@ pub fn is_rendition(ext: &str) -> bool {
     matches!(ext, "pdf" | "png" | "jpg" | "jpeg" | "mp4" | "zip")
 }
 
+/// 사람이 판을 내는 문서 — 판 번호 없이 날짜만 다른 이름도 같은 문서의 판으로 보는 것은 이것뿐이다 (`mark`).
+fn is_doc_ext(ext: &str) -> bool {
+    matches!(ext, "hwp" | "hwpx" | "doc" | "docx" | "xls" | "xlsx" | "xlsm" | "ppt" | "pptx" | "pdf" | "odt" | "ods" | "odp" | "rtf")
+}
+
 fn rank(f: &DocFile) -> (String, Vec<u32>, String, bool, i64) {
     (f.parsed.date.clone(), f.parsed.version.clone(), f.parsed.time.clone(), !is_rendition(&f.parsed.ext), f.modified)
 }
@@ -164,10 +169,10 @@ pub fn group_files(files: Vec<DocFile>) -> Vec<DocGroup> {
 pub fn stale_in_place(g: &DocGroup) -> Vec<String> {
     let Some(latest) = g.files.first().filter(|f| !f.in_history) else { return Vec::new() };
     let folder = Path::new(&latest.path).parent();
-    let now = edition(latest);
+    // 2026.11.30 : 판을 다시 견주지 않고 `mark` 의 표시를 따른다 — 화면의 판 눈금 · 단추 글자(`staleCount`)와 옮길 목록이 같아야 한다.
     g.files
         .iter()
-        .filter(|f| !f.in_history && Path::new(&f.path).parent() == folder && edition(f) != now)
+        .filter(|f| f.retire && Path::new(&f.path).parent() == folder)
         .map(|f| f.path.clone())
         .collect()
 }
@@ -213,11 +218,15 @@ fn is_dated(f: &DocFile) -> bool {
 /// 2026.11.12 : 판 눈금(화면)과 문제 문장(여기)이 따로 판단해 어긋났다 — 판단은 여기 한 곳에서 하고, 화면은 이 표시만 칠한다.
 fn mark(files: &mut [DocFile]) {
     // 옮길 판 — 폴더마다 이전판 밖 첫 파일이 그 폴더의 최신판이고, 판이 다른 것은 옮길 판이다.
-    let mut latest: BTreeMap<PathBuf, (Vec<u32>, String, String)> = BTreeMap::new();
+    // 2026.11.30 : 두 가지는 옮길 판으로 보지 않는다 — 시험에서 남의 파일을 이전판으로 옮기는 계획이 나왔다.
+    //   · 순번 머리(`별첨1_` · `01_`)가 다른 파일 — 한 폴더에 나란히 있으면 다른 별첨이다 (`별첨1_목록_v1` · `별첨2_목록_v2`).
+    //     머리를 떼고 묶는 것은 발송 묶음 사본을 원본과 잇기 위해서라 묶음은 그대로 두고, 최신판은 머리마다 따로 가린다.
+    //   · 판 번호 없이 날짜만 있는 문서 밖 파일 — 날마다 쌓이는 사진 · 로그 · 자료(`IMG_20261101_…` · `access_20261101.log`)는 판이 아니다.
+    let mut latest: BTreeMap<(PathBuf, String), (Vec<u32>, String, String)> = BTreeMap::new();
     for f in files.iter_mut().filter(|f| !f.in_history) {
         let ed = edition(f);
-        let now = latest.entry(parent_dir(f)).or_insert_with(|| ed.clone());
-        f.retire = *now != ed;
+        let now = latest.entry((parent_dir(f), crate::docname::order_prefix(&f.name).to_string())).or_insert_with(|| ed.clone());
+        f.retire = *now != ed && (!f.parsed.version.is_empty() || is_doc_ext(&f.parsed.ext));
     }
 
     // 같은 판 번호에 날짜가 둘 이상 — 판 번호를 다시 썼다.
@@ -390,6 +399,26 @@ mod tests {
         // 옮기기 단추가 옮기는 것과 같다
         let marked: Vec<String> = g.files.iter().filter(|f| f.retire).map(|f| f.path.clone()).collect();
         assert_eq!(marked, stale_in_place(g));
+    }
+
+    #[test]
+    fn other_attachments_and_daily_files_are_not_retired() {
+        // 나란히 있는 다른 별첨 · 다른 순번은 서로의 지난 판이 아니다
+        let g = &group_files(vec![f("별첨1_목록_v1.xlsx", "발송", false), f("별첨2_목록_v2.xlsx", "발송", false)])[0];
+        assert!(stale_in_place(g).is_empty(), "{:?}", stale_in_place(g));
+        let g = &group_files(vec![f("01_사업계획서_v1.hwpx", "발송", false), f("02_사업계획서_v2.hwpx", "발송", false)])[0];
+        assert!(stale_in_place(g).is_empty());
+        // 같은 순번끼리는 여전히 판이다
+        let g = &group_files(vec![f("별첨1_목록_v1.xlsx", "발송", false), f("별첨1_목록_v2.xlsx", "발송", false)])[0];
+        assert_eq!(stale_in_place(g).len(), 1);
+        // 날짜만 다른 사진 · 로그는 판이 아니고, 날짜만 다른 문서는 판이다 (`담당자매뉴얼_20261027`)
+        for (a, b) in [("IMG_20261101_101010.jpg", "IMG_20261102_090909.jpg"), ("access_20261101.log", "access_20261102.log")] {
+            let g = &group_files(vec![f(a, "자료", false), f(b, "자료", false)])[0];
+            assert!(stale_in_place(g).is_empty(), "{a}");
+            assert!(g.issues.is_empty(), "{:?}", g.issues);
+        }
+        let g = &group_files(vec![f("매뉴얼_20261027.pptx", "산출물", false), f("매뉴얼_20261101.pptx", "산출물", false)])[0];
+        assert_eq!(stale_in_place(g).len(), 1);
     }
 
     #[test]

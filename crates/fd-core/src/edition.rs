@@ -35,7 +35,7 @@ static RE_VER_KO: OnceLock<Regex> = OnceLock::new();
 static RE_DATE8: OnceLock<Regex> = OnceLock::new();
 static RE_DATE6: OnceLock<Regex> = OnceLock::new();
 
-use crate::docname::{re, valid_ymd, ver_re};
+use crate::docname::{re, real_ymd, ver_re};
 
 /// 앞뒤가 글자 경계인가 — 낱말 속의 v(`dev2`) · 더 긴 숫자 속의 날짜를 잡지 않으려고. regex 크레이트에 뒤보기가 없어 직접 본다.
 fn bounded(s: &str, start: usize, end: usize, digits_only: bool) -> bool {
@@ -79,7 +79,7 @@ fn find_date(stem: &str, today: &str) -> Option<(usize, usize, String)> {
             continue;
         }
         let (y, m, d) = (c[1].parse().unwrap_or(0), c[3].parse().unwrap_or(0), c[5].parse().unwrap_or(0));
-        if valid_ymd(y, m, d) {
+        if real_ymd(y, m, d) {
             let sep = &c[2];
             return Some((all.start(), all.end(), format!("{ty}{sep}{tm}{sep}{td}")));
         }
@@ -88,7 +88,7 @@ fn find_date(stem: &str, today: &str) -> Option<(usize, usize, String)> {
     for m in d6.find_iter(stem) {
         let t = m.as_str();
         let (y, mo, d) = (2000 + t[..2].parse::<u32>().unwrap_or(0), t[2..4].parse().unwrap_or(0), t[4..].parse().unwrap_or(0));
-        if bounded(stem, m.start(), m.end(), true) && valid_ymd(y, mo, d) {
+        if bounded(stem, m.start(), m.end(), true) && real_ymd(y, mo, d) {
             return Some((m.start(), m.end(), format!("{}{tm}{td}", &ty[2..])));
         }
     }
@@ -96,12 +96,15 @@ fn find_date(stem: &str, today: &str) -> Option<(usize, usize, String)> {
 }
 
 /// 판 숫자의 마지막 자리를 하나 올린다 (`1.6` → `1.7`). 이름 제안(`convention`)도 같은 것을 쓴다.
+/// 2026.11.30 : 앞에 0 을 채운 자리는 그 자리 수를 지킨다 (`v01` → `v02` · `v1.09` → `v1.10`). 숫자로 바꿨다 되쓰면 `v01` → `v2` 가 되어
+///              그 폴더의 꼴이 깨지고 이름순 차례(`v02` · `v10`)도 어긋났다. 자리가 넘치면 늘린다 (`v99` → `v100`).
 pub(crate) fn bump(digits: &str) -> String {
-    let mut parts: Vec<u64> = digits.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    let mut parts: Vec<String> = digits.split('.').map(str::to_string).collect();
     if let Some(last) = parts.last_mut() {
-        *last += 1;
+        let n = last.parse::<u64>().unwrap_or(0) + 1;
+        *last = format!("{n:0width$}", width = last.len());
     }
-    parts.iter().map(|n| n.to_string()).collect::<Vec<_>>().join(".")
+    parts.join(".")
 }
 
 /// `name` 의 다음 판 이름. `today` 는 `YYYYMMDD`.
@@ -279,5 +282,15 @@ mod tests {
         // 낱말 속 v · 판이 아닌 숫자는 판으로 보지 않는다.
         assert_eq!(next_edition_name("devops2 overview.pdf", "20261111"), Err(EditionError::NotStandard));
         assert_eq!(next_edition_name("IMG_1234.jpg", "20261111"), Err(EditionError::NotStandard));
+    }
+
+    #[test]
+    fn keeps_zero_padding_and_skips_impossible_dates() {
+        assert_eq!(next_edition_name("보고서_v01_20261101.pptx", "20261130").unwrap(), "보고서_v02_20261130.pptx");
+        assert_eq!(next_edition_name("보고서_v09_20261101.pptx", "20261130").unwrap(), "보고서_v10_20261130.pptx");
+        assert_eq!(next_edition_name("보고서_v99.pptx", "20261130").unwrap(), "보고서_v100.pptx");
+        assert_eq!(next_edition_name("계획_v1.09_20261101.hwpx", "20261130").unwrap(), "계획_v1.10_20261130.hwpx");
+        // 2월 30일은 날짜가 아니다 — 판만 올리고 그 숫자는 그대로 둔다
+        assert_eq!(next_edition_name("보고서_v2_20260230.pptx", "20261130").unwrap(), "보고서_v3_20260230.pptx");
     }
 }
