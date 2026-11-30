@@ -2006,9 +2006,16 @@ export default function Pane(p: Props) {
       </ShortcutMark>
     );
 
-  const entryRow = (r: EntryRow, start: number) => {
+  const entryRow = (r: EntryRow, start: number, index: number) => {
     const e = r.e;
     const selected = sel.has(e.path);
+    // 이웃 줄도 골랐으면 맞닿은 쪽 모서리를 각지게 — 줄마다 둥글면 여러 줄을 골랐을 때 테두리가 울퉁불퉁해진다
+    const selAt = (i: number) => {
+      const n = rows[i];
+      return n?.kind === "entry" && sel.has(n.e.path);
+    };
+    const joinUp = selected && selAt(index - 1);
+    const joinDown = selected && selAt(index + 1);
     const g = r.group;
     const isStack = r.depth === 0 && r.hiddenCount != null && !!g;
     const isOpen = isStack && !!g && open.has(g.key);
@@ -2032,6 +2039,8 @@ export default function Pane(p: Props) {
         className={
           "row" +
           (selected ? " selected" : "") +
+          (joinUp ? " join-up" : "") +
+          (joinDown ? " join-down" : "") +
           (focus === e.path ? " focused" : "") +
           (r.depth ? " sub" : "") +
           (isOpen ? " open" : "") +
@@ -2705,7 +2714,7 @@ export default function Pane(p: Props) {
           <div key={deep ? `deep:${deep.q}` : path} className="list-inner" style={{ height: virt.getTotalSize() }}>
             {virt.getVirtualItems().map((v) => {
               const r = rows[v.index];
-              return r.kind === "entry" ? entryRow(r, v.start) : r.kind === "issue" ? issueRow(r, v.start) : editionRow(r, v.start);
+              return r.kind === "entry" ? entryRow(r, v.start, v.index) : r.kind === "issue" ? issueRow(r, v.start) : editionRow(r, v.start);
             })}
           </div>
         )}
