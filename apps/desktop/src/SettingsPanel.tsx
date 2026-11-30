@@ -3,7 +3,7 @@
 // 목차 (한 장으로 이어진다 · 왼쪽 목차는 지금 읽는 자리를 따라간다)
 //   보기       크기 사다리 · 보일 열 · 표시(숨김 파일 · 상태 아이콘) · 격자 보기(미리보기 · 잘린 이름) · 사이드바 구획(SideLayout · 2026.11.24)
 //   목록       기본 정렬 + 폴더를 위에 · 판 관리(2026.11.16 · 기본 끔) + 판 접어 시작 · 찾기 제외 확장자(2026.11.20) · 크기 꼴
-//   열기       폴더 열기(두 번 · 한 번 누르기) · 시작 폴더
+//   열기       폴더 열기(두 번 · 한 번 누르기) · 시작 폴더 · 기본 탐색기(2026.11.30)
 //   화면 색     시스템 · 밝게 · 어둡게 — 작은 창 그림으로 고른다
 //   아이콘      Windows · filedesk · 아이콘 팩 — 같은 파일 몇 개가 셋에서 어떻게 보이는지 나란히
 //   종류       목록 위 종류 · 아이콘 색의 묶음. 확장자 칩을 다른 종류로 끌어 옮긴다
@@ -19,7 +19,7 @@
 //                일반 파일 탐색기에 한 과업에만 맞는 설정이었다 — 상태어는 고정 목록, 작성자 꼬리는 이름 꼴로 추정한다 (fd-core docname).
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { api, DEFAULT_VIEW, iconUrl, PALETTES, type ColKey, type Entry, type Palette, type SkillAgent, type SkillStatus, type Theme, type ViewPrefs } from "./api";
+import { api, DEFAULT_VIEW, iconUrl, PALETTES, type ColKey, type Entry, type ExplorerStatus, type Palette, type SkillAgent, type SkillStatus, type Theme, type ViewPrefs } from "./api";
 import { FileGlyph, FolderGlyph, GripGlyph } from "./glyphs";
 import { moveTo, useDragSort } from "./dragSort";
 import IndexSettings from "./IndexSettings";
@@ -89,7 +89,21 @@ export default function SettingsPanel(props: Props) {
   const [packMap, setPackMap] = useState<Record<string, string> | null>(null);
   const [packErr, setPackErr] = useState("");
 
+  const [explorer, setExplorer] = useState<ExplorerStatus | null>(null);
+  const [explorerMsg, setExplorerMsg] = useState("");
+  const explorerSet = (on: boolean) => {
+    setExplorerMsg("");
+    api
+      .setDefaultExplorer(on)
+      .then((s) => {
+        setExplorer(s);
+        setExplorerMsg(on ? "폴더 · 드라이브 · Win+E 를 filedesk 가 엶" : "Windows 탐색기로 되돌림");
+      })
+      .catch((e) => setExplorerMsg(errText(e)));
+  };
+
   useEffect(() => {
+    api.explorerStatus().then(setExplorer).catch(() => {});
     api.skillStatus().then(setSkill).catch(() => {});
     getVersion().then(setVersion).catch(() => {});
   }, []);
@@ -421,6 +435,36 @@ export default function SettingsPanel(props: Props) {
                     </button>
                   </p>
                 )}
+              </div>
+            </div>
+            {/* 2026.11.30 : 사용자 요청. 이 사용자 레지스트리(HKCU)만 바꿔 관리자 권한이 필요 없다 (fd-shell explorer.rs) */}
+            <div className="set-line">
+              <span className="set-label">기본 탐색기</span>
+              <div>
+                {explorer == null ? (
+                  <p className="set-path">확인 중…</p>
+                ) : (
+                  choice(
+                    "기본 탐색기",
+                    [
+                      ["windows", "Windows 탐색기", "Windows 기본"],
+                      ["filedesk", "filedesk", "바탕화면 · 다른 앱에서 연 폴더와 Win+E 를 filedesk 새 탭으로"],
+                    ],
+                    explorer.on ? "filedesk" : "windows",
+                    (m) => explorerSet(m === "filedesk"),
+                  )
+                )}
+                {explorer?.otherExe && (
+                  <p className="set-hint pick-after">
+                    다른 자리의 filedesk 를 부르는 중 ({explorer.otherExe}) ·{" "}
+                    <button className="link-btn" onClick={() => explorerSet(true)}>
+                      이 앱으로 바꾸기
+                    </button>
+                  </p>
+                )}
+                {explorer?.devBuild && <p className="muted set-hint">개발용 빌드로 켜 있음 · 설치한 앱에서 설정하는 것을 권장 (빌드를 지우면 폴더가 열리지 않음)</p>}
+                {explorerMsg && <p className="set-hint">{explorerMsg}</p>}
+                <p className="muted set-hint">휴지통 · 제어판 같은 Windows 전용 화면은 그대로 탐색기가 엶 · 앱을 제거하면 자동으로 되돌림</p>
               </div>
             </div>
           </section>

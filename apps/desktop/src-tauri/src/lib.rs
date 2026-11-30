@@ -14,6 +14,7 @@
 //!   [7] 문서 — 판 묶기 · 새 판 내기 · 지난 판 옮기기
 //!   [7-1] 메모 — 파일 · 폴더에 붙인 글 · 색 표시 (filedesk 가 관리 · `fd-core::memo`) · 하위 폴더까지 찾기
 //!   [7-2] 에이전트 스킬 감지 · 설치 · 빼기 (설정 창)
+//!   [7-3] 기본 파일 탐색기 — 켜고 끄기 (`fd-shell::explorer`) · 켤 때 받은 폴더 · 이미 켜져 있을 때 다시 불리면 새 탭으로
 //!   [8] 설정 (즐겨찾기 · 열어 둔 탭 · 분할 · 열 너비)
 //!   [8-1] 새 파일 (다운로드 · 바탕화면)
 //!   [8-2] 업데이트 — GitHub 릴리즈의 latest.json (tauri-plugin-updater · 화면 쪽 `updater.ts`)
@@ -1074,6 +1075,70 @@ fn remove_skill(agent: String) -> CmdResult<SkillStatus> {
     Ok(skill_status())
 }
 
+// ───────────────────────────── [7-3] 기본 파일 탐색기 ─────────────────────────────
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExplorerStatus {
+    /// 폴더를 열면 filedesk 가 여는가.
+    on: bool,
+    /// 켜져 있지만 다른 자리의 filedesk(개발판 · 옮긴 설치)를 부른다 — 「다시 설정」으로 이 앱을 가리키게 한다.
+    other_exe: Option<String>,
+    /// 저장소 빌드(`target\…`)로 켰는가 — 그 exe 를 달면 다시 빌드 · 정리할 때 폴더가 열리지 않는다.
+    dev_build: bool,
+}
+
+#[tauri::command]
+fn explorer_status() -> ExplorerStatus {
+    let s = fd_shell::explorer::status();
+    let me = std::env::current_exe().ok();
+    let other_exe = s.exe.filter(|e| s.on && me.as_ref().is_none_or(|m| !Path::new(e).eq(m.as_path())));
+    let dev_build = me.is_some_and(|m| m.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target")));
+    ExplorerStatus { on: s.on, other_exe, dev_build }
+}
+
+#[tauri::command]
+fn set_default_explorer(on: bool) -> CmdResult<ExplorerStatus> {
+    if on {
+        let me = std::env::current_exe().map_err(|e| e.to_string())?;
+        fd_shell::explorer::enable(&me).map_err(|e| e.to_string())?;
+    } else {
+        fd_shell::explorer::disable().map_err(|e| e.to_string())?;
+    }
+    Ok(explorer_status())
+}
+
+/// 켤 때 받은 폴더 — 기본 파일 탐색기로 불렸을 때 명령 `"filedesk.exe" "%1"` 의 경로. 주 창이 처음 그릴 때 한 번 가져간다.
+#[derive(Default)]
+struct LaunchPath(Mutex<Option<String>>);
+
+#[tauri::command]
+fn launch_path(state: tauri::State<LaunchPath>) -> Option<String> {
+    state.0.lock().ok()?.take()
+}
+
+/// 실행 인자에서 열 폴더. 파일을 받으면 그 파일이 든 폴더. `-` 로 시작하는 것(설치기 · 갱신 깃발)은 건너뛴다.
+/// 드라이브는 `"C:\"` 로 오는데 명령줄 풀이 규칙에서 끝의 `\"` 가 따옴표 글자로 읽혀 `C:"` 가 된다 — 따옴표를 떼고 `\` 를 되붙인다.
+fn launch_arg(args: &[String], cwd: &str) -> Option<String> {
+    let a = args.iter().find(|a| !a.starts_with('-'))?.trim().trim_end_matches('"');
+    let a = if a.len() == 2 && a.ends_with(':') { format!("{a}\\") } else { a.to_string() };
+    let p = Path::new(&a);
+    let p = if p.is_relative() { Path::new(cwd).join(p) } else { p.to_path_buf() };
+    let dir = if p.is_dir() { p } else { p.parent().filter(|d| d.is_dir())?.to_path_buf() };
+    Some(dir.to_string_lossy().into_owned())
+}
+
+/// 이미 켜진 filedesk 가 다시 불렸을 때 — 받은 폴더를 주 창 새 탭으로 열고, 주 창을 앞으로 올린다. 폴더 없이(Win+E) 불리면 올리기만 한다.
+fn on_second_launch(app: &AppHandle, argv: Vec<String>, cwd: String) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    if let Some(p) = launch_arg(argv.get(1..).unwrap_or_default(), &cwd) {
+        let _ = w.emit_to("main", "fd-open", p);
+    }
+    let _ = w.unminimize();
+    let _ = w.show();
+    let _ = w.set_focus();
+}
+
 /// 켤 때 — 이미 깐 스킬이 이 판 · 이 fd.exe 자리와 다르면 다시 쓴다. 깔지 않은 에이전트에는 새로 깔지 않는다.
 /// 2026.11.11 : 앱만 새 판으로 올리고 스킬을 잊으면 에이전트가 옛 명령 · 옛 경로를 불렀다. 판이 같아도 설치 자리가 바뀌면 경로가 어긋나서 본문째 견준다.
 /// 2026.11.11 리뷰 : 판 · 경로가 같으면 손대지 않는다 (사람이 고친 스킬을 지키려고). 저장소의 빌드(`target\…`)로 켰을 때는 쓰지 않는다 —
@@ -1271,9 +1336,14 @@ fn percent_encode(s: &str) -> String {
 }
 
 pub fn run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cwd = std::env::current_dir().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     tauri::Builder::default()
+        // 맨 먼저 단다 — 두 번째로 켠 앱은 여기서 앞의 앱에 인자를 넘기고 바로 끝난다 (플러그인 안내)
+        .plugin(tauri_plugin_single_instance::init(on_second_launch))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(LaunchPath(Mutex::new(launch_arg(&args, &cwd))))
         .manage(WatchState::default())
         .manage(index::IndexHub::default())
         .on_window_event(|w, ev| {
@@ -1369,6 +1439,9 @@ pub fn run() {
             skill_status,
             install_skill,
             remove_skill,
+            explorer_status,
+            set_default_explorer,
+            launch_path,
             update_installable,
             open_url,
             load_settings,
@@ -1405,6 +1478,17 @@ mod tests {
         assert_eq!(watch_key(Path::new("D:/Work/이전판")), r"d:\work\이전판");
         assert_eq!(watch_key(Path::new(r"D:\")), r"d:\");
         assert_eq!(watch_anchor(Path::new(r"\\nas\공유\x")), PathBuf::from(r"\\nas\공유\x"));
+    }
+
+    #[test]
+    fn launch_args() {
+        let a = |v: &[&str]| launch_arg(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>(), r"C:\");
+        assert_eq!(a(&["C:\""]).as_deref(), Some(r"C:\"));
+        assert_eq!(a(&["C:"]).as_deref(), Some(r"C:\"));
+        assert_eq!(a(&["--updated", r"C:\Windows"]).as_deref(), Some(r"C:\Windows"));
+        assert_eq!(a(&[r"C:\Windows\notepad.exe"]).as_deref(), Some(r"C:\Windows"));
+        assert_eq!(a(&[]), None);
+        assert_eq!(a(&[r"Z:\없는\폴더"]), None);
     }
 
     #[test]

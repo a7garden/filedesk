@@ -848,6 +848,24 @@ export default function App() {
     [fg],
   );
 
+  // 기본 파일 탐색기로 불렸을 때 — 켤 때 받은 폴더 · 켜 둔 앱이 다시 불려 받은 폴더(Rust `fd-open`)를 새 탭으로 연다. 주 창만.
+  //   2026.11.30 : 설정 › 열기 › 「기본 파일 탐색기」. 지난 탭은 그대로 두고 받은 폴더를 앞에 세운다.
+  //   지난 탭을 불러오기 전에 온 것은 모아 두었다가 다 불러온 뒤 연다 — 먼저 열면 지난 탭을 되살리며 덮인다.
+  const [incoming, setIncoming] = useState<string[]>([]);
+  useEffect(() => {
+    if (!IS_MAIN) return;
+    api.launchPath().then((p) => p && setIncoming((xs) => [...xs, p])).catch(() => {});
+    const un = listen<string>("fd-open", (ev) => setIncoming((xs) => [...xs, ev.payload]));
+    return () => {
+      un.then((f) => f());
+    };
+  }, []);
+  useEffect(() => {
+    if (!loaded || !incoming.length) return;
+    incoming.forEach((p) => openTab(p));
+    setIncoming([]);
+  }, [loaded, incoming, openTab]);
+
   /** 탭을 닫는다. 마지막 하나는 닫지 않는다. 칸의 마지막 탭이면 그 칸이 접힌다. */
   const closeTab = useCallback(
     (id: number) => {

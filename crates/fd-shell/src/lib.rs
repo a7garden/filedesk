@@ -18,6 +18,8 @@ mod com;
 #[cfg(windows)]
 pub mod drag;
 #[cfg(windows)]
+pub mod explorer;
+#[cfg(windows)]
 pub mod fileid;
 #[cfg(windows)]
 pub mod icon;

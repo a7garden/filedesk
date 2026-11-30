@@ -122,6 +122,8 @@ export type SearchResult = { root: string; query: string; items: Found[]; scanne
 
 export type SkillAgent = { id: string; name: string; file: string; detected: boolean; installed: string | null };
 export type SkillStatus = { agents: SkillAgent[]; current: string; hasCli: boolean };
+/** 기본 파일 탐색기 — `otherExe` 는 켜져 있지만 다른 자리의 filedesk 를 부를 때 그 경로. */
+export type ExplorerStatus = { on: boolean; otherExe: string | null; devBuild: boolean };
 export type DocGroup = { key: string; title: string; files: DocFile[]; issues: string[] };
 export type EditionPlan = { newName: string; newPath: string; retire: string[]; history: string };
 
@@ -388,6 +390,10 @@ export const api = {
   skillStatus: () => invoke<SkillStatus>("skill_status"),
   installSkill: (agent: string) => invoke<SkillStatus>("install_skill", { agent }),
   removeSkill: (agent: string) => invoke<SkillStatus>("remove_skill", { agent }),
+  explorerStatus: () => invoke<ExplorerStatus>("explorer_status"),
+  setDefaultExplorer: (on: boolean) => invoke<ExplorerStatus>("set_default_explorer", { on }),
+  /** 켤 때 받은 폴더 (기본 파일 탐색기로 불렸을 때) — 한 번 가져가면 비운다. */
+  launchPath: () => invoke<string | null>("launch_path"),
   /** 찾기 칸 글을 조건으로 푼다 (칩 · 틀린 곳). */
   parseQuery: (text: string, kinds: [string, string, string[]][], tzOffsetMin: number) => invoke<QuerySpec>("parse_query", { text, kinds, tzOffsetMin }),
   /** 조건으로 찾는다 — 색인(서비스 · 앱 안) · 그 자리 훑기 · 본문 색인 중 맞는 길로. */
