@@ -167,14 +167,15 @@ pub fn enable(exe: &Path) -> Result<()> {
     // Win+E — 다른 앱이 걸어 둔 명령이 있으면 적어 둔다. 이미 우리 것이거나 적어 둔 것이 있으면 다시 적지 않는다.
     let (open, cmd) = (win_e_open(), win_e_cmd());
     let now = get(&cmd, "");
-    if get(&open, PREV_SAVED).is_none() && !ours(now.clone(), None) {
-        if let Some(c) = now {
-            set(&open, PREV_CMD, &c)?;
-            if let Some(d) = get(&cmd, "DelegateExecute") {
-                set(&open, PREV_DELEGATE, &d)?;
-            }
-            set(&open, PREV_SAVED, "1")?;
+    if get(&open, PREV_SAVED).is_none()
+        && !ours(now.clone(), None)
+        && let Some(c) = now
+    {
+        set(&open, PREV_CMD, &c)?;
+        if let Some(d) = get(&cmd, "DelegateExecute") {
+            set(&open, PREV_DELEGATE, &d)?;
         }
+        set(&open, PREV_SAVED, "1")?;
     }
     set(&cmd, "", &format!("\"{exe}\""))?;
     // 이 값이 있어야 위 명령을 쓴다 — 없으면 셸이 원래의 COM 처리기(탐색기)를 부른다
