@@ -99,7 +99,7 @@ try {
   // 2026.11.13 : 판 눈금(점)을 걷고 판 글자 「v3 … · 2판」. pptx · pdf 는 한 판으로 센다 — 보고서는 v3(pptx · pdf) · v2 두 판
   const verOf = (name) => row(name).locator(".ver-btn").textContent();
   check("판 글자 — 판 수", ((await verOf("보고서")) ?? "").includes("· 2판"), (await verOf("보고서")) ?? "");
-  check("D09 판 겹침은 문제 줄로", (await pane.locator(".row.issue-line", { hasText: "v1.6 이 여러 날짜" }).count()) === 1);
+  check("D09 판 겹침은 문제 줄로", (await pane.locator(".row.issue-line", { hasText: "v1.6 날짜가 여럿" }).count()) === 1);
   check("판 눈금은 없다", (await pane.locator("svg.ticks").count()) === 0);
   // 판 목록 — 판 글자를 누르면 이전판까지 한 줄씩 (새 판이 위로 · pptx · pdf 는 한 줄)
   await row("보고서").locator(".ver-btn").click();
@@ -117,7 +117,8 @@ try {
   await page.keyboard.press("Escape");
   check("Esc 로 판 목록이 닫힌다", await until(async () => (await page.locator(".ed-list").count()) === 0, 2000));
   // 열 경계선 — 머리 손잡이에 올리면 그 열의 선이 진해진다
-  await pane.locator(".cols .col-2 > .resizer").hover();
+  // 2026.11.27 : 손잡이는 머리 줄(.cols)에서 경계선 층(.col-grips)으로 옮겨 갔다
+  await pane.locator(".col-grips > .col-2 > .resizer").hover();
   const guideW = await pane.locator(".col-guides .guide.col-2").evaluate((g) => getComputedStyle(g, "::before").width);
   check("손잡이에 올리면 열 경계선이 진해진다", guideW === "2px", guideW);
   await page.mouse.move(10, 10);
@@ -182,7 +183,8 @@ try {
   check("새 판 파일", await until(() => existsSync(join(T, `보고서_v4_${ymd}.pptx`)), 6000));
   check(
     "지난 판과 pdf 는 이전판으로",
-    existsSync(join(T, "이전판", "보고서_v3_20261101.pptx")) && existsSync(join(T, "이전판", "보고서_v3_20261101.pdf")),
+    // 새 판 파일이 먼저 생기고 옮기기는 그 뒤라 기다려 본다
+    await until(() => existsSync(join(T, "이전판", "보고서_v3_20261101.pptx")) && existsSync(join(T, "이전판", "보고서_v3_20261101.pdf")), 6000),
   );
 
   // 8-1. 문제 줄 — 같은 자리에 남은 지난 판을 이전판으로 (계획을 보이고 확인 뒤)
@@ -390,11 +392,16 @@ try {
   await page.locator(".settings-btn").click();
   await page.locator(".side-mock li", { hasText: "연결" }).locator("input[role=switch]").check();
   await page.keyboard.press("Escape");
-  check("설정에서 켜면 연결 주소 칸이 선다", await until(() => page.locator(".link-form input").count().then((c) => c === 1)));
+  // 2026.11.20 : 주소 칸은 왼쪽 열의 「＋ 연결 추가」가 여는 창으로 옮겨 갔다. 주소 → Enter 면 그 안을 보이고, 「추가」로 더한다
+  check("설정에서 켜면 「연결 추가」가 선다", await until(() => page.locator(".side .link-add").count().then((c) => c === 1)));
+  await page.locator(".side .link-add").click();
   await page.locator(".link-form input").fill(join(T, "자료"));
   await page.locator(".link-form input").press("Enter");
+  await page.locator(".link-pick-foot button.primary", { hasText: "자료" }).click();
+  await page.locator(".link-dialog-x").click();
   check("주소를 적고 Enter 로 연결을 더한다", await until(() => page.locator(".link-share", { hasText: "자료" }).count().then((c) => c === 1)));
-  check("연결은 묶는 이름 밑에", (await page.locator(".link-server").first().textContent()).startsWith("C:"));
+  // 2026.11.27 : 서버 줄 밑에 들여 쓰던 것을 한 줄로 — 서버가 하나뿐이면 서버 이름을 적지 않는다
+  check("연결은 공유 한 줄 · 서버가 하나면 서버 이름 없음", (await page.locator(".link-share .link-tail").count()) === 0);
   await page.screenshot({ path: join(SHOTS, "10_왼쪽열.png"), clip: { x: 0, y: 0, width: 240, height: 800 } });
 
   // 10-7. 나눠 보기 — Ctrl+\ 로 두 칸 · 오른쪽 칸만 옮기기 · 칸 너비 끌기 · 탭을 끌어 칸 가운데에 놓기 · 다시 Ctrl+\
@@ -512,8 +519,9 @@ try {
   await page.locator(".set-ver").click();
   check("판 표시를 누르면 업데이트 카드", await until(() => page.locator("#set-update .uc .uc-ver-n").textContent().then((t) => /v\d+\.\d+\.\d+/.test(t ?? ""))));
   check("카드에서 바로 확인한다", (await page.locator("#set-update .uc .act", { hasText: "업데이트 확인" }).count()) + (await page.locator("#set-update .uc-new").count()) >= 1);
-  await page.locator(".set-nav button", { hasText: "Claude 스킬" }).click();
-  check("Claude 스킬 상태", await until(async () => /설치/.test((await page.locator(".settings").textContent()) ?? "")));
+  // 2026.11.16 : 「Claude 스킬」 → 「에이전트 스킬」 (Codex 등 다른 에이전트도 고른다)
+  await page.locator(".set-nav button", { hasText: "에이전트 스킬" }).click();
+  check("에이전트 스킬 상태", await until(async () => /설치/.test((await page.locator(".settings").textContent()) ?? "")));
   await page.screenshot({ path: join(SHOTS, "13_설정.png") });
   await page.keyboard.press("Escape");
   check("Esc 로 닫힌다", await until(() => page.locator(".settings").count().then((c) => c === 0)));

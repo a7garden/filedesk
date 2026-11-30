@@ -146,13 +146,14 @@ try {
   await page.keyboard.press("Escape");
   await sleep(300);
 
-  // 5. 연결 이름 바꾸기 — 서버 줄을 두 번 눌러
-  const server = page.locator(".side .link-server").first();
-  await server.dblclick();
-  const input = server.locator("input.rename");
+  // 5. 연결 이름 바꾸기 — 서버 이름은 공유 줄의 오른쪽 메뉴에서 (2026.11.27 : 서버 줄을 걷었다). 서버가 하나면 줄에 적지 않고 풍선 도움말에만
+  await page.locator(".side .link-share").first().click({ button: "right" });
+  await page.locator(".ctx-menu [role=menuitem]", { hasText: "서버 이름 바꾸기" }).click();
+  const input = page.locator(".side .link-rename input.rename");
   await input.fill("시험 NAS");
   await input.press("Enter");
-  check("연결 서버 줄 이름 바꾸기", (await server.textContent())?.includes("시험 NAS"), await server.textContent());
+  const tip = await page.locator(".side .link-share").first().getAttribute("title");
+  check("연결 서버 이름 바꾸기 (오른쪽 메뉴)", tip?.includes("서버: 시험 NAS"), tip);
   await page.locator(".side .link-share").first().focus();
   await page.keyboard.press("F2");
   const shareInput = page.locator(".side .link-rename input.rename");

@@ -496,18 +496,18 @@ export default function App() {
     setView((v) => atStep(v, s));
     setRoot((r) => (isLeaf(r) ? { ...r, step: undefined } : r));
   }, [leaves]);
-  /** 독을 얹을 자리 — 나눠 보기면 바닥에 닿은 칸 중 지금 칸(지금 칸이 위쪽이면 그 아래 칸)의 바닥 가운데 절반.
+  /** 독을 얹을 자리 — 나눠 보기면 지금 칸의 바닥 가운데 절반. 한 칸이면 독의 CSS 자리 그대로.
    *  2026.11.13 : 독이 창 가운데 아래에 고정돼, 좌우로 나누면 왼쪽 칸 바닥 줄 오른쪽(보기 크기 단추)과 겹쳤다 (사용자 지적).
-   *  칸 바닥 줄은 왼쪽에 개수, 오른쪽에 단추를 두므로 그 칸의 가운데가 비어 있다. 한 칸이면 독의 CSS 자리 그대로. */
+   *  칸 바닥 줄은 왼쪽에 개수, 오른쪽에 단추를 두므로 그 칸의 가운데가 비어 있다.
+   *  2026.11.30 : 바닥에 닿은 칸 → 지금 칸. 위아래로 나누면 위 칸에서는 독을 열 길이 없었다 (사용자 지적) — 아래 칸 바닥에 얹혀,
+   *               그리로 가면 아래 칸이 보기(엑셀 · 쪽)일 때는 열지 않고, 위 칸 바닥 줄에는 아무것도 없었다. 위 칸이면 그 칸 바닥 줄(창 가운데)에 선다. */
   const dockZone = useMemo((): CSSProperties | undefined => {
     if (!split) return undefined;
-    const bottoms = laid.leaves.filter((x) => atBottom(x.r));
-    const f = laid.leaves.find((x) => x.leaf.key === fg);
-    const mid = f ? (f.r.x0.f + f.r.x1.f) / 2 : 0.5;
-    const pick = bottoms.find((x) => x.leaf.key === fg) ?? bottoms.find((x) => x.r.x0.f <= mid && mid <= x.r.x1.f) ?? bottoms[0];
+    const pick = laid.leaves.find((x) => x.leaf.key === fg) ?? laid.leaves.find((x) => atBottom(x.r));
     if (!pick) return undefined;
     const w = minus(pick.r.x1, pick.r.x0);
-    return { marginLeft: calc(plus(pick.r.x0, times(w, 0.25))), width: calc(times(w, 0.5)) };
+    // bottom 은 position: relative 의 밀어 올림 — % 는 칸 영역(격자 2행) 높이를 따른다. 칸 자리(boxOf)와 같은 단위다
+    return { marginLeft: calc(plus(pick.r.x0, times(w, 0.25))), width: calc(times(w, 0.5)), bottom: calc(minus(len(1), pick.r.y1)) };
   }, [split, laid, fg]);
   const active = tabs.find((t) => t.id === fgLeaf.cur) ?? tabs[0];
   const pathOf = (id: number) => tabs.find((t) => t.id === id)?.path ?? active.path;
@@ -730,12 +730,15 @@ export default function App() {
     setPinFlash((f) => ({ paths: items.map((i) => i.path), n: (f?.n ?? 0) + 1 }));
     setNotice({ text: items.length === 1 ? `「${baseName(items[0].path)}」 즐겨찾기에 추가함` : `${items.length}개 즐겨찾기에 추가함`, tone: "ok" });
   }, []);
-  /** 「연결」에 더한다 — 폴더만 (파일은 자리가 아니다). 이미 있으면 그대로. */
-  const addLinks = useCallback((paths: string[]) => {
+  /** 「연결」에 더한다 — 폴더만 (파일은 자리가 아니다). 이미 있으면 그대로. at 은 끼울 자리(links 의 차례), 없으면 맨 끝.
+   *  왼쪽 열은 같은 서버끼리 붙여 그리므로, 다른 서버의 폴더는 끼운 자리가 아니라 제 서버 묶음에 선다. */
+  const addLinks = useCallback((paths: string[], at?: number) => {
     setLinks((ls) => {
       const have = new Set(ls.map((x) => norm(x.path)));
       const add = paths.filter((p) => !have.has(norm(p))).map((p) => ({ name: baseName(p) || p, path: p }));
-      return add.length ? [...ls, ...add] : ls;
+      if (!add.length) return ls;
+      const i = at == null ? ls.length : Math.max(0, Math.min(ls.length, at));
+      return [...ls.slice(0, i), ...add, ...ls.slice(i)];
     });
   }, []);
   const unlink = useCallback((path: string) => setLinks((ls) => ls.filter((x) => norm(x.path) !== norm(path))), []);
@@ -1089,9 +1092,17 @@ export default function App() {
       // 열린 독 위에 있는 동안은 가장자리에서 멀어져도 닫지 않는다 — 선반 위쪽 줄에 놓으러 가는 길이다
       // 2026.11.13 : 칸 바닥 줄(.foot) 위도 연다 — 아래 가장자리 64px 만으로는 독 쪽으로 끌고 와도 열리지 않는다는 지적이 있었다
       //   (나눠 보기에서 위쪽 칸의 바닥 줄은 창 아래 가장자리에서 멀다)
+      // 2026.11.30 : 나눠 보기면 독이 선 칸(지금 칸)의 바닥 가까이만 연다. 창 바닥 · 아무 칸의 바닥 줄로 정하면, 위 칸이 지금 칸일 때
+      //   창 바닥에서 연 독이 창 가운데(위 칸 바닥)에 뜨고, 그리로 올라가는 길에 아래 칸을 지나며 다시 접혀 놓을 수 없었다 (코드 리뷰).
       const r = window.devicePixelRatio || 1;
-      const raw = document.elementFromPoint(x / r, y / r);
-      peek(window.innerHeight - y / r < DOCK_REACH || !!raw?.closest(".dock, .foot") ? "near" : "far");
+      const px = x / r;
+      const py = y / r;
+      const raw = document.elementFromPoint(px, py);
+      const zone = document.querySelector(".pane.in-split.focused-pane")?.getBoundingClientRect();
+      const near = zone
+        ? !!raw?.closest(".dock") || (px >= zone.left && px <= zone.right && py <= zone.bottom && zone.bottom - py < DOCK_REACH)
+        : window.innerHeight - py < DOCK_REACH || !!raw?.closest(".dock, .foot");
+      peek(near ? "near" : "far");
     };
     // 앱 안에서 시작한 끌기는 Rust 끌기 소스가 커서 자리를 바로 보낸다 (fd-shell drag 머리말).
     // 2026.11.13 : 그 끌기가 주 스레드를 붙잡은 동안 아래 Tauri 끌기 알림은 대기열에 묶여 놓은 뒤에야 닿았다 — 독이 열리지 않던 까닭.
@@ -1146,12 +1157,13 @@ export default function App() {
           if (ok.length < p.paths.length) setNotice({ text: "「앱」에는 실행 파일 · 바로가기만 놓을 수 있음", tone: "warn" });
           return;
         }
-        if (dest === LINK_DROP) {
+        if (dest === LINK_DROP || dest.startsWith(LINK_DROP + "@")) {
+          const pos = dest === LINK_DROP ? undefined : Number(dest.slice(LINK_DROP.length + 1));
           api
             .dirsOf(p.paths)
             .then((dirs) => {
               const ds = p.paths.filter((_, i) => dirs[i]);
-              if (ds.length) addLinks(ds);
+              if (ds.length) addLinks(ds, pos);
               if (ds.length < p.paths.length) setNotice({ text: "「연결」에는 폴더만 놓을 수 있음", tone: "warn" });
             })
             .catch((e) => setNotice({ text: errText(e), tone: "warn" }));
@@ -1466,6 +1478,7 @@ export default function App() {
           onUnpin={unpin}
           onOpenFile={openPinnedFile}
           onMovePin={movePin}
+          fileDrag={!!dockDrag}
           onDupSmart={dupSmart}
           onDeleteSmart={deleteSmart}
           onNotice={(text, tone) => setNotice({ text, tone })}

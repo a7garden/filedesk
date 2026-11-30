@@ -41,6 +41,8 @@
 //   2026.11.26 : 사이드바 편집 (사용자 요청 「제어 센터 위젯처럼」). 어디서든 오른쪽 메뉴 › 「사이드바 편집」이면 구획이 위젯 카드가 되어
 //                − 로 빼고 · 손잡이로 끌어 차례를 바꾸고 · 맨 아래 「위젯 추가」에서 다시 넣는다. 설정 › 사이드바와 같은 값을 고친다.
 //                「이 PC」에 함께 있던 타일과 드라이브 목록을 두 위젯으로 나눴고, 타일은 이름 · 그림을 바꾸고 지금 폴더를 더한다.
+//   2026.11.27 : 「연결」을 공유 한 줄씩으로 (사용자 지적 「자리가 확보가 안 된다」) — 서버 줄 · 들여쓰기를 걷고, 서버가 둘 이상일 때만 줄 끝에 서버 이름.
+//                즐겨찾기 · 연결 줄 사이에 끌어 놓으면 그 자리에 더한다 (사용자 요청). 줄 위에 놓으면 전처럼 그 폴더로 옮긴다.
 // 항목마다 [data-drop] — 파일을 끌어다 놓으면 그 자리로 옮긴다.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -86,6 +88,8 @@ type Props = {
   onUnpin: (path: string) => void;
   onOpenFile: (path: string) => void;
   onMovePin: (from: number, to: number) => void;
+  /** 파일 · 폴더를 끄는 중인가 — 즐겨찾기 · 연결 줄 사이에 끼울 자리를 편다. 줄 위는 「그 폴더로 옮기기」라 사이를 따로 둔다. */
+  fileDrag: boolean;
   /** 스마트 폴더 복제 · 삭제 (오른쪽 메뉴). */
   onDupSmart: (f: SmartFolder) => void;
   onDeleteSmart: (id: string) => void;
@@ -107,7 +111,7 @@ const LINK_CHECK = 60000;
 export default function Sidebar(props: Props) {
   const upd = useUpdateState();
   const newVersion = upd.update && (upd.phase === "available" || upd.phase === "downloading") ? upd.update.version : null;
-  const { places, links, onAddLinks, onUnlink, onRenameLinks, view, setView, current, onGo, onGoNewTab, settingsOpen, onSettings, smart, inbox, onOpenSmart, onEditSmart, onNewSmart, apps, onLaunchApp, onUnpinApp, onAddApp, pinned, onPinHere, onUnpin, onOpenFile, onMovePin, onDupSmart, onDeleteSmart, onNotice } = props;
+  const { places, links, onAddLinks, onUnlink, onRenameLinks, view, setView, current, onGo, onGoNewTab, settingsOpen, onSettings, smart, inbox, onOpenSmart, onEditSmart, onNewSmart, apps, onLaunchApp, onUnpinApp, onAddApp, pinned, onPinHere, onUnpin, onOpenFile, onMovePin, fileDrag, onDupSmart, onDeleteSmart, onNotice } = props;
 
   // ───────── 오른쪽 메뉴 ─────────
   const [menu, setMenu] = useState<CtxMenuState | null>(null);
@@ -278,8 +282,8 @@ export default function Sidebar(props: Props) {
   };
   const suggestions = (known ?? []).filter((k) => !linked.has(norm(k.path)));
 
-  /** 이름을 고치는 중인 연결 줄 — 서버 줄은 서버 이름, 공유 줄은 경로. */
-  const [renaming, setRenaming] = useState<{ key: "host" | "label"; id: string } | null>(null);
+  /** 이름을 고치는 중인 연결 줄 — label 은 공유 이름(id 는 경로), host 는 서버 이름(id 는 서버 · at 은 칸을 띄울 공유 줄의 경로). */
+  const [renaming, setRenaming] = useState<{ key: "host" | "label"; id: string; at?: string } | null>(null);
 
   // 연결이 열리는가 — 열 때 · 연결이 바뀔 때 · 1분마다. 모르는 동안(null)은 열린 것처럼 그린다
   const [offline, setOffline] = useState<Set<string> | null>(null);
@@ -304,6 +308,9 @@ export default function Sidebar(props: Props) {
   /** 서버 이름 → 그 공유들. 등록한 순서를 지킨다. */
   const hosts = new Map<string, Place[]>();
   for (const l of links) hosts.set(hostOf(l.path), [...(hosts.get(hostOf(l.path)) ?? []), l]);
+  /** 연결 한 줄씩 — 같은 서버끼리 붙여서. */
+  const linkRows = [...hosts].flatMap(([host, ls]) => ls.map((l) => ({ host, ls, l })));
+  const manyHosts = hosts.size > 1;
   const here = norm(current);
   /** 자리로 가는 단추의 공통 — 놓을 자리 · 지금 자리 표시 · Ctrl / 가운데 단추는 새 탭. */
   const nav = (path: string) => ({
@@ -400,6 +407,9 @@ export default function Sidebar(props: Props) {
                   const ext = f.file ? (/\.([^.\\]+)$/.exec(f.path)?.[1] ?? "").toLowerCase() : "";
                   return (
                     <li key={f.path} className="side-row">
+                      {/* 끼울 자리 — 끄는 동안만, 줄 경계에 얇게 겹쳐 (탐색기 「빠른 실행」처럼). 줄을 밀어내지 않아 놓으려던 줄이 움직이지 않는다 */}
+                      {fileDrag && <span className="side-gap" data-drop={`${PIN_DROP}@${i}`} aria-hidden="true" />}
+                      {fileDrag && i === pinned.length - 1 && <span className="side-gap end" data-drop={PIN_DROP} aria-hidden="true" />}
                       {f.file ? (
                         <button className="nav-item fav-item" title={`${f.path}\n열기`} onClick={() => onOpenFile(f.path)} onContextMenu={(e) => openMenu(e, f.name, favItems(f, i))}>
                           <DocGlyph ext={ext} path={f.path} />
@@ -489,99 +499,89 @@ export default function Sidebar(props: Props) {
               <h2 className="side-head" data-drop={LINK_DROP}>
                 연결
               </h2>
-              {[...hosts].map(([host, ls]) => {
-                const down = ls.every((l) => offline?.has(norm(l.path)));
-                const alias = ls.find((l) => l.host)?.host;
-                const paths = ls.map((l) => l.path);
-                const renameHost = () => setRenaming({ key: "host", id: host });
-                return (
-                  <div key={host} className="link-host">
-                    {/* 서버 줄 — 누르는 곳이 아니라 묶음 이름이라 두 번 누르기 · 오른쪽 메뉴로만 이름을 바꾼다 */}
-                    <div
-                      className={"link-server" + (down ? " off" : "")}
-                      title={[alias ? host : "", down ? "연결할 수 없음" : "", "두 번 눌러 이름 바꾸기"].filter(Boolean).join("\n")}
-                      onDoubleClick={renameHost}
-                      onContextMenu={(e) =>
-                        openMenu(e, alias ?? host, [
-                          { label: "이름 바꾸기…", hint: "두 번 누르기", run: renameHost, strong: true },
-                          ...(alias ? [{ label: `원래 이름으로 (${host})`, run: () => onRenameLinks(paths, "host", "") }] : []),
-                          { label: "서버 주소 복사", run: () => copyPath(serverOf(ls[0].path) ?? host) },
-                          "sep",
-                          {
-                            label: `이 서버의 연결 모두 제거 (${ls.length}개)`,
-                            run: () => window.confirm(`「${alias ?? host}」 의 연결 ${ls.length}개를 모두 제거할까요? 파일은 지워지지 않습니다.`) && paths.forEach(onUnlink),
-                          },
-                        ])
-                      }
-                    >
-                      <PlaceGlyph kind="net" size={14} />
-                      {renaming?.key === "host" && renaming.id === host ? (
+              {/* 2026.11.27 : 서버 줄 밑에 공유를 들여 쓰던 것을 공유 한 줄씩으로 (사용자 지적 「자리가 확보가 안 된다」) — 서버 하나에 공유 하나여도 두 줄을 썼다.
+                  서버가 둘 이상일 때만 줄 끝에 흐리게 서버 이름을 단다. 하나뿐이면 모두 같은 서버라 적을 까닭이 없다.
+                  서버 이름 바꾸기 · 주소 복사 · 모두 제거는 공유 줄의 오른쪽 메뉴로 옮겼다. 서버끼리는 등록한 차례로 붙여 둔다 (hosts). */}
+              <ul>
+                {linkRows.map(({ host, ls, l }, i) => {
+                  const off = !!offline?.has(norm(l.path));
+                  const plain = shareOf(l.path) ?? l.name;
+                  const shown = l.label ?? plain;
+                  const alias = ls.find((x) => x.host)?.host;
+                  const server = alias ?? host;
+                  const paths = ls.map((x) => x.path);
+                  // 끼울 자리의 차례는 links 의 차례다 — 줄은 서버끼리 붙여 그려 화면 차례(i)와 다를 수 있다
+                  const at = links.indexOf(l);
+                  const gaps = fileDrag && (
+                    <>
+                      <span className="side-gap" data-drop={`${LINK_DROP}@${at}`} aria-hidden="true" />
+                      {i === linkRows.length - 1 && <span className="side-gap end" data-drop={`${LINK_DROP}@${at + 1}`} aria-hidden="true" />}
+                    </>
+                  );
+                  if (renaming && (renaming.key === "label" ? renaming.id === l.path : renaming.id === host && renaming.at === l.path)) {
+                    const byHost = renaming.key === "host";
+                    return (
+                      <li key={l.path} className="side-row link-rename">
                         <NameInput
-                          value={alias ?? host}
+                          value={byHost ? server : shown}
                           onDone={(v) => {
                             setRenaming(null);
-                            if (v != null) onRenameLinks(paths, "host", v.trim() === host ? "" : v);
+                            if (v == null) return;
+                            if (byHost) onRenameLinks(paths, "host", v.trim() === host ? "" : v);
+                            else onRenameLinks([l.path], "label", v.trim() === plain ? "" : v);
                           }}
                         />
-                      ) : (
-                        <span>{alias ?? host}</span>
-                      )}
-                      {down && <em>끊김</em>}
-                    </div>
-                    <ul>
-                      {ls.map((l) => {
-                        const off = !!offline?.has(norm(l.path));
-                        const plain = shareOf(l.path) ?? l.name;
-                        const shown = l.label ?? plain;
-                        if (renaming?.key === "label" && renaming.id === l.path)
-                          return (
-                            <li key={l.path} className="side-row link-rename">
-                              <NameInput
-                                value={shown}
-                                onDone={(v) => {
-                                  setRenaming(null);
-                                  if (v != null) onRenameLinks([l.path], "label", v.trim() === plain ? "" : v);
-                                }}
-                              />
-                            </li>
-                          );
-                        const renameShare = () => setRenaming({ key: "label", id: l.path });
-                        return (
-                          <li key={l.path} className="side-row">
-                            <button
-                              className={"nav-item link-share" + (norm(l.path) === here ? " current" : "") + (off ? " off" : "")}
-                              onContextMenu={(e) =>
-                                openMenu(e, shown, [
-                                  ...placeItems(l.path),
-                                  "sep",
-                                  { label: "이름 바꾸기…", hint: "F2", run: renameShare },
-                                  ...(l.label ? [{ label: `원래 이름으로 (${plain})`, run: () => onRenameLinks([l.path], "label", "") }] : []),
-                                  "sep",
-                                  { label: "연결에서 제거", run: () => onUnlink(l.path) },
-                                ])
-                              }
-                              onKeyDown={(e) => {
-                                if (e.key !== "F2") return;
-                                e.preventDefault();
-                                e.stopPropagation();
-                                renameShare();
-                              }}
-                              title={`${l.path}${off ? "\n연결할 수 없음" : ""}\n가운데 단추 · Ctrl: 새 탭 · F2: 이름 바꾸기`}
-                              {...nav(l.path)}
-                            >
-                              <span>{shown}</span>
-                              {off && !down && <span className="count">끊김</span>}
-                            </button>
-                            <button className="side-x" title="연결에서 제거" aria-label={`${l.name} 연결에서 제거`} onClick={() => onUnlink(l.path)}>
-                              ×
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                );
-              })}
+                      </li>
+                    );
+                  }
+                  const renameShare = () => setRenaming({ key: "label", id: l.path });
+                  return (
+                    <li key={l.path} className="side-row">
+                      {gaps}
+                      <button
+                        className={"nav-item link-share" + (norm(l.path) === here ? " current" : "") + (off ? " off" : "")}
+                        onContextMenu={(e) =>
+                          openMenu(e, shown, [
+                            ...placeItems(l.path),
+                            "sep",
+                            { label: "이름 바꾸기…", hint: "F2", run: renameShare },
+                            ...(l.label ? [{ label: `원래 이름으로 (${plain})`, run: () => onRenameLinks([l.path], "label", "") }] : []),
+                            "sep",
+                            { label: `서버 이름 바꾸기… (${server})`, run: () => setRenaming({ key: "host", id: host, at: l.path }) },
+                            ...(alias ? [{ label: `서버 원래 이름으로 (${host})`, run: () => onRenameLinks(paths, "host", "") }] : []),
+                            { label: "서버 주소 복사", run: () => copyPath(serverOf(l.path) ?? host) },
+                            "sep",
+                            { label: "연결에서 제거", run: () => onUnlink(l.path) },
+                            ...(ls.length > 1
+                              ? [{ label: `이 서버의 연결 모두 제거 (${ls.length}개)`, run: () => window.confirm(`「${server}」 의 연결 ${ls.length}개를 모두 제거할까요? 파일은 지워지지 않습니다.`) && paths.forEach(onUnlink) }]
+                              : []),
+                          ])
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key !== "F2") return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          renameShare();
+                        }}
+                        title={`${l.path}${alias ? `\n서버: ${alias}` : ""}${off ? "\n연결할 수 없음" : ""}\n가운데 단추 · Ctrl: 새 탭 · F2: 이름 바꾸기`}
+                        {...nav(l.path)}
+                      >
+                        <PlaceGlyph kind="net" size={14} />
+                        <span>{shown}</span>
+                        {(off || manyHosts) && (
+                          <span className="link-tail">
+                            {off && <em>끊김</em>}
+                            {manyHosts && server}
+                          </span>
+                        )}
+                      </button>
+                      <button className="side-x" title="연결에서 제거" aria-label={`${l.name} 연결에서 제거`} onClick={() => onUnlink(l.path)}>
+                        ×
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
               {/* 늘 맨 아래 「연결 추가」 — 누르면 연결 창이 뜬다. 폴더를 끌어 놓아도 더한다.
                   2026.11.20 : 사용자 요청. 주소 칸 · 고르는 판 · 추가 단추가 좁은 왼쪽 열 안에 펼쳐져 단추가 넘쳤다 — 가운데 창으로 옮겼다. */}
               <button className="side-empty link-add" data-drop={LINK_DROP} onClick={openForm}>

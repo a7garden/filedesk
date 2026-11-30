@@ -109,8 +109,9 @@ try {
   await page.mouse.up();
   const firstHead = await page.locator(".side h2").first().textContent();
   check("구획을 끌어 옮기면 사이드바도 그 차례", firstHead?.startsWith("스마트 폴더"), firstHead);
-  // 되돌리기는 키보드로 — 손잡이에서 ↓ 다섯 번
-  for (let i = 0; i < 5; i++) await page.locator(".side-mock li", { hasText: "스마트 폴더" }).locator("[data-sort-handle]").press("ArrowDown");
+  // 되돌리기는 키보드로 — 손잡이에서 ↓ 를 구획 수 - 1 번 (2026.11.26 「드라이브」가 더해져 일곱 구획)
+  const sections = await page.locator(".side-mock li").count();
+  for (let i = 0; i < sections - 1; i++) await page.locator(".side-mock li", { hasText: "스마트 폴더" }).locator("[data-sort-handle]").press("ArrowDown");
   check("손잡이 ↓ 로 맨 아래로 돌아간다", (await page.locator(".side-mock li").last().textContent())?.startsWith("스마트 폴더"));
   // 목차 「에이전트 스킬」을 누르면 목차가 그 구획을 가리킨다
   await page.locator(".settings nav button", { hasText: "에이전트 스킬" }).click();
