@@ -107,6 +107,8 @@ type Props = {
   colsNarrow: number[];
   setColsNarrow: (cols: number[]) => void;
   onPin: (items: { path: string; isDir: boolean }[]) => void;
+  /** 스마트 폴더를 보는 중의 Ctrl+D · 「즐겨찾기에 추가」 — 그 밑 폴더가 아니라 스마트 폴더를 담는다. */
+  onPinSmart: (f: SmartFolder) => void;
   view: ViewPrefs;
   setView: (f: (v: ViewPrefs) => ViewPrefs) => void;
   /** 이 칸의 보기 크기 눈금을 바꾼다 — 나눈 칸마다 따로 (App `zoomPane`). `view` 에는 이미 이 칸의 크기가 입혀 온다. */
@@ -1327,6 +1329,22 @@ export default function Pane(p: Props) {
     setCtx({ ...at, label: one ? e.name : `${list.length}개`, items });
   };
 
+  /** 고른 것 없이 즐겨찾기에 더하기 — 스마트 폴더를 보는 중이면 그 스마트 폴더를, 아니면 이 폴더를. */
+  const pinHere = () => (deep?.scope === "smart" && deep.smart ? p.onPinSmart(deep.smart) : p.onPin([{ path, isDir: true }]));
+  // 왼쪽 즐겨찾기 「＋」 — 키보드를 받는 칸이 Ctrl+D 와 같게 담는다 (App onPinHere). 무엇을 보는지는 칸만 안다.
+  //   단축키 처리기([6])처럼 그릴 때마다 다시 건다 — 보는 것 · 스마트 폴더 목록이 늘 지금 것이게
+  useEffect(() => {
+    if (!p.active) return;
+    window.addEventListener("fd:pin-here", pinHere);
+    return () => window.removeEventListener("fd:pin-here", pinHere);
+  });
+  // 보던 스마트 폴더를 지웠다 — 모아 보기를 끝낸다 (App deleteSmart)
+  useEffect(() => {
+    const gone = (ev: Event) => setDeep((d) => (d?.scope === "smart" && d.smart?.id === (ev as CustomEvent<string>).detail ? null : d));
+    window.addEventListener("fd:smart-gone", gone);
+    return () => window.removeEventListener("fd:smart-gone", gone);
+  }, []);
+
   const backgroundMenu = async (at: { x: number; y: number }, shell = false) => {
     setSel(new Set());
     if (shell) return void shellBackgroundMenu();
@@ -1367,7 +1385,7 @@ export default function Pane(p: Props) {
       { label: p.split ? "나눠 보기 끄기" : "나눠 보기", hint: "Ctrl+\\", run: p.onToggleSplit },
       { label: "새로 고침", hint: "F5", run: () => load(true) },
       "sep",
-      { label: "이 폴더 즐겨찾기에 추가", hint: "Ctrl+D", run: () => p.onPin([{ path, isDir: true }]) },
+      { label: deep?.scope === "smart" && deep.smart ? "이 스마트 폴더 즐겨찾기에 추가" : "이 폴더 즐겨찾기에 추가", hint: "Ctrl+D", run: pinHere },
       { label: "이 폴더 경로 복사", run: () => copyPaths([path]) },
       { label: "속성", run: () => api.shellVerb([path], "properties", parentOf(path) ?? path).catch(report) },
       "sep",
@@ -1572,7 +1590,7 @@ export default function Pane(p: Props) {
       }
       else if (ctrl && e.shiftKey && lk === "d") p.view.editions && setFold((v) => !v);
       else if (ctrl && lk === "d")
-        p.onPin(selectedEntries.length ? selectedEntries.map((x) => ({ path: x.path, isDir: x.isDir })) : [{ path, isDir: true }]);
+        selectedEntries.length ? p.onPin(selectedEntries.map((x) => ({ path: x.path, isDir: x.isDir }))) : pinHere();
       else if (e.altKey && !e.ctrlKey && /^Digit[0-7]$/.test(e.code) && selectedEntries.length) {
         const n = Number(e.code.slice(5));
         applyColor(selectedPaths(), n === 0 ? null : TAG_COLORS[n - 1]);

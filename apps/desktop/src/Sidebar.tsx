@@ -47,10 +47,10 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ContextMenu, { type CtxEntry, type CtxMenuState } from "./ContextMenu";
-import { api, appIconUrl, defaultTiles, setSideOn, SIDE_HINT, SIDE_LABEL, SIDE_NAME, sideOn, TAG_COLORS, TAG_LABEL, TILE_ICONS, type AppPin, type Drive, type HubStatus, type Place, type Places, type SideId, type SmartFolder, type TagColor, type Tile, type TileIcon, type ViewPrefs } from "./api";
+import { api, appIconUrl, defaultTiles, setSideOn, SIDE_HINT, SIDE_LABEL, SIDE_NAME, sideOn, smartPinPath, TAG_COLORS, TAG_LABEL, TILE_ICONS, type AppPin, type Drive, type HubStatus, type Place, type Places, type SideId, type SmartFolder, type TagColor, type Tile, type TileIcon, type ViewPrefs } from "./api";
 import { APP_DROP, LINK_DROP, PIN_DROP, TAG_DROP } from "./App";
 import { moveTo, useDragSort } from "./dragSort";
-import { FolderGlyph, PlaceGlyph } from "./glyphs";
+import { FolderGlyph, PlaceGlyph, SmartGlyph } from "./glyphs";
 import { DocGlyph } from "./shortcut";
 import { ago, kindTable, remoteOnly, scopeLabel, scopeOf, tzOffset } from "./query";
 import { useUpdateState } from "./updater";
@@ -82,6 +82,8 @@ type Props = {
   onOpenSmart: (f: SmartFolder) => void;
   onEditSmart: (f: SmartFolder) => void;
   onNewSmart: () => void;
+  /** 스마트 폴더를 즐겨찾기에 담는다 (독에도 선다). */
+  onPinSmart: (f: SmartFolder) => void;
   /** 즐겨찾기 — 아래 독과 같은 목록. 「＋」는 지금 폴더를 더한다 · 파일은 누르면 연다. */
   pinned: Place[];
   onPinHere: () => void;
@@ -111,7 +113,7 @@ const LINK_CHECK = 60000;
 export default function Sidebar(props: Props) {
   const upd = useUpdateState();
   const newVersion = upd.update && (upd.phase === "available" || upd.phase === "downloading") ? upd.update.version : null;
-  const { places, links, onAddLinks, onUnlink, onRenameLinks, view, setView, current, onGo, onGoNewTab, settingsOpen, onSettings, smart, inbox, onOpenSmart, onEditSmart, onNewSmart, apps, onLaunchApp, onUnpinApp, onAddApp, pinned, onPinHere, onUnpin, onOpenFile, onMovePin, fileDrag, onDupSmart, onDeleteSmart, onNotice } = props;
+  const { places, links, onAddLinks, onUnlink, onRenameLinks, view, setView, current, onGo, onGoNewTab, settingsOpen, onSettings, smart, inbox, onOpenSmart, onEditSmart, onNewSmart, onPinSmart, apps, onLaunchApp, onUnpinApp, onAddApp, pinned, onPinHere, onUnpin, onOpenFile, onMovePin, fileDrag, onDupSmart, onDeleteSmart, onNotice } = props;
 
   // ───────── 오른쪽 메뉴 ─────────
   const [menu, setMenu] = useState<CtxMenuState | null>(null);
@@ -329,13 +331,20 @@ export default function Sidebar(props: Props) {
   // 2026.11.24 : 사용자 요청 「사이드바에 둘 구획을 고를 수 있게」.
   /** 즐겨찾기 한 줄의 메뉴 — 폴더면 자리 항목, 파일이면 열기 · 경로 복사. 차례 옮기기 · 제거. */
   const favItems = (f: Place, i: number): CtxEntry[] => [
-    ...(f.file ? [{ label: "열기", run: () => onOpenFile(f.path), strong: true }, { label: "경로 복사", run: () => copyPath(f.path) }] : placeItems(f.path)),
+    ...(f.smart ? smartPinItems(f) : f.file ? [{ label: "열기", run: () => onOpenFile(f.path), strong: true }, { label: "경로 복사", run: () => copyPath(f.path) }] : placeItems(f.path)),
     "sep",
     { label: "위로 옮기기", disabled: i === 0, run: () => onMovePin(i, i - 1) },
     { label: "아래로 옮기기", disabled: i === pinned.length - 1, run: () => onMovePin(i, i + 2) },
     "sep",
     { label: "즐겨찾기에서 제거", run: () => onUnpin(f.path) },
   ];
+  /** 즐겨찾기에 담은 스마트 폴더 — 목록에서 그 폴더를 찾는다. 지운 스마트 폴더면 없다 (App 이 지울 때 즐겨찾기도 걷는다). */
+  const smartOf = (f: Place) => (f.smart ? smart.find((x) => x.id === f.smart) : undefined);
+  // 지운 것이면 까닭만 흐리게 적는다 — 비워 두면 메뉴가 구분선으로 시작한다
+  const smartPinItems = (f: Place): CtxEntry[] => {
+    const s = smartOf(f);
+    return s ? [{ label: "열기", run: () => onOpenSmart(s), strong: true }, { label: "이름 · 조건 편집…", run: () => onEditSmart(s) }] : [{ label: "지운 스마트 폴더", disabled: true }];
+  };
   /** 보이는 위젯 — 차례대로. */
   const visible = view.sideOrder.filter((id) => sideOn(view, id));
   /** 타일 — 고친 적 없으면 이 PC 의 바탕화면 · 다운로드 · 문서. */
@@ -405,12 +414,23 @@ export default function Sidebar(props: Props) {
               <ul>
                 {pinned.map((f, i) => {
                   const ext = f.file ? (/\.([^.\\]+)$/.exec(f.path)?.[1] ?? "").toLowerCase() : "";
+                  const sf = smartOf(f);
                   return (
                     <li key={f.path} className="side-row">
                       {/* 끼울 자리 — 끄는 동안만, 줄 경계에 얇게 겹쳐 (탐색기 「빠른 실행」처럼). 줄을 밀어내지 않아 놓으려던 줄이 움직이지 않는다 */}
                       {fileDrag && <span className="side-gap" data-drop={`${PIN_DROP}@${i}`} aria-hidden="true" />}
                       {fileDrag && i === pinned.length - 1 && <span className="side-gap end" data-drop={PIN_DROP} aria-hidden="true" />}
-                      {f.file ? (
+                      {f.smart ? (
+                        <button
+                          className="nav-item fav-item smart-item"
+                          title={sf ? `스마트 폴더 · ${sf.q}\n${scopeLabel(sf.scope)}` : "지운 스마트 폴더"}
+                          onClick={() => sf && onOpenSmart(sf)}
+                          onContextMenu={(e) => openMenu(e, sf?.name ?? f.name, favItems(f, i))}
+                        >
+                          <SmartGlyph />
+                          <span>{sf?.name ?? f.name}</span>
+                        </button>
+                      ) : f.file ? (
                         <button className="nav-item fav-item" title={`${f.path}\n열기`} onClick={() => onOpenFile(f.path)} onContextMenu={(e) => openMenu(e, f.name, favItems(f, i))}>
                           <DocGlyph ext={ext} path={f.path} />
                           <span>{f.name}</span>
@@ -426,7 +446,7 @@ export default function Sidebar(props: Props) {
                           <span>{f.name}</span>
                         </button>
                       )}
-                      <button className="side-x" title="즐겨찾기에서 제거" aria-label={`${f.name} 즐겨찾기에서 제거`} onClick={() => onUnpin(f.path)}>
+                      <button className="side-x" title="즐겨찾기에서 제거" aria-label={`${sf?.name ?? f.name} 즐겨찾기에서 제거`} onClick={() => onUnpin(f.path)}>
                         ×
                       </button>
                     </li>
@@ -641,6 +661,10 @@ export default function Sidebar(props: Props) {
                             { label: "열기", run: () => onOpenSmart(f), strong: true },
                             { label: "이름 · 조건 편집…", run: () => onEditSmart(f) },
                             { label: "복제", run: () => onDupSmart(f) },
+                            "sep",
+                            pinned.some((x) => x.smart === f.id)
+                              ? { label: "즐겨찾기에서 제거", run: () => onUnpin(smartPinPath(f.id)) }
+                              : { label: "즐겨찾기에 추가", run: () => onPinSmart(f) },
                             "sep",
                             { label: "삭제", run: () => window.confirm(`스마트 폴더 「${f.name}」 을(를) 삭제할까요? 파일은 지워지지 않습니다.`) && onDeleteSmart(f.id) },
                           ])
@@ -1276,15 +1300,4 @@ function indexTitle(h: HubStatus): string {
   lines.push(h.index.service ? "빠른 색인 서비스 사용" : "앱이 직접 색인");
   if (h.content) lines.push(`문서 본문 ${h.content.indexed.toLocaleString("ko-KR")}개${h.content.queued ? ` · 남은 것 ${h.content.queued.toLocaleString("ko-KR")}` : ""}`);
   return lines.join("\n");
-}
-
-/** 스마트 폴더 그림 — 폴더 안에 돋보기. */
-function SmartGlyph() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="smart-glyph">
-      <path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6.5a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z" fill="none" stroke="currentColor" strokeWidth="1.1" />
-      <circle cx="8" cy="9" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.1" />
-      <path d="M9.6 10.6l1.8 1.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
-    </svg>
-  );
 }

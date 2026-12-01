@@ -19,11 +19,11 @@
 //                바닥 줄 단추(크기 사다리 · 판 접기) 위에서는 열지 않고, 선반은 바닥 줄 위에 서서 그 단추를 가리지 않는다.
 //   파일을 끌고 오면(앱 밖 · 칸에서) CSS :hover 가 오지 않는다 — App 이 끌기 위치를 보고 drag 로 알려 준다.
 import { type CSSProperties, Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { api, type Place, type TagColor, type ViewPrefs } from "./api";
+import { api, type Place, type SmartFolder, type TagColor, type ViewPrefs } from "./api";
 import { PIN_DROP } from "./App";
-import { FolderGlyph } from "./glyphs";
+import { FolderGlyph, SmartGlyph } from "./glyphs";
 import { DocGlyph } from "./shortcut";
-import ContextMenu from "./ContextMenu";
+import ContextMenu, { type CtxEntry } from "./ContextMenu";
 import { TagDot } from "./TagMenu";
 import { norm, packIconUrl } from "./util";
 
@@ -43,6 +43,10 @@ type Props = {
   onGo: (path: string) => void;
   onGoNewTab: (path: string) => void;
   onOpenFile: (path: string) => void;
+  /** 스마트 폴더 목록 — 즐겨찾기에 담은 스마트 폴더(Place.smart)의 이름 · 조건을 여기서 읽는다. */
+  smart: SmartFolder[];
+  onOpenSmart: (f: SmartFolder) => void;
+  onEditSmart: (f: SmartFolder) => void;
 };
 
 /** 입술에 그리는 눈금 수 상한 — 넘으면 입술이 칸 너비를 넘보게 된다. */
@@ -54,7 +58,9 @@ const FLASH_GLOW = 1600;
 const FOOT_CONTROLS = "button, a, input, select, textarea, [role=radiogroup], [role=separator]";
 
 export default function FavDock(props: Props) {
-  const { zone, pinned, current, drag: fileDrag, view, flash, onUnpin, onMovePin, onGo, onGoNewTab, onOpenFile } = props;
+  const { zone, pinned, current, drag: fileDrag, view, flash, onUnpin, onMovePin, onGo, onGoNewTab, onOpenFile, smart, onOpenSmart, onEditSmart } = props;
+  /** 즐겨찾기에 담은 스마트 폴더 — 지웠으면 없다. */
+  const smartOf = (p: Place) => (p.smart ? smart.find((x) => x.id === p.smart) : undefined);
 
   // ───────── [1] 상태 · 색 ─────────
 
@@ -62,9 +68,10 @@ export default function FavDock(props: Props) {
   const [colors, setColors] = useState<Map<string, TagColor>>(new Map());
   const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null);
 
-  const colorKey = pinned.map((p) => p.path).join("|");
+  // 스마트 폴더는 자리가 아니라 색을 달 수 없다 — 열쇠 경로(smart:<id>)를 메모 저장소에 묻지 않는다
+  const colorKey = pinned.filter((p) => !p.smart).map((p) => p.path).join("|");
   const loadColors = useCallback(() => {
-    const paths = pinned.map((p) => p.path);
+    const paths = pinned.filter((p) => !p.smart).map((p) => p.path);
     if (!paths.length) return setColors(new Map());
     api
       .memosOf(paths)
@@ -214,6 +221,7 @@ export default function FavDock(props: Props) {
           {pinned.map((p, i) => {
             const ext = p.file && p.name.includes(".") ? p.name.slice(p.name.lastIndexOf(".") + 1).toLowerCase() : "";
             const isHere = !p.file && norm(p.path) === here;
+            const sf = smartOf(p);
             const line = over === i ? " drop-before" : over === pinned.length && i === pinned.length - 1 ? " drop-after" : "";
             return (
               <Fragment key={p.path}>
@@ -234,16 +242,16 @@ export default function FavDock(props: Props) {
               >
                 <button
                   className={"dock-tile" + (isHere ? " current" : "") + (isFresh(p) && fresh?.phase === "open" ? " fresh" : "")}
-                  data-drop={p.file ? undefined : p.path}
-                  title={`${p.path}${p.file ? "" : "\n가운데 단추 · Ctrl: 새 탭"}`}
+                  data-drop={p.file || p.smart ? undefined : p.path}
+                  title={p.smart ? (sf ? `스마트 폴더 · ${sf.q}` : "지운 스마트 폴더") : `${p.path}${p.file ? "" : "\n가운데 단추 · Ctrl: 새 탭"}`}
                   aria-current={isHere ? "page" : undefined}
-                  onClick={(e) => (p.file ? onOpenFile(p.path) : e.ctrlKey ? onGoNewTab(p.path) : onGo(p.path))}
+                  onClick={(e) => (p.smart ? sf && onOpenSmart(sf) : p.file ? onOpenFile(p.path) : e.ctrlKey ? onGoNewTab(p.path) : onGo(p.path))}
                   onContextMenu={(e) => {
                     e.preventDefault();
                     setMenu({ x: e.clientX, y: e.clientY, path: p.path });
                   }}
                   onMouseDown={(e) => {
-                    if (e.button === 1 && !p.file) {
+                    if (e.button === 1 && !p.file && !p.smart) {
                       e.preventDefault();
                       onGoNewTab(p.path);
                     }
@@ -253,9 +261,9 @@ export default function FavDock(props: Props) {
                     {placeIcon(p, ext, view)}
                     <TagDot color={colors.get(norm(p.path))} />
                   </span>
-                  <span className="dock-name">{p.name}</span>
+                  <span className="dock-name">{sf?.name ?? p.name}</span>
                 </button>
-                <button className="dock-x" title="즐겨찾기에서 제거" aria-label={`${p.name} 즐겨찾기에서 제거`} onClick={() => onUnpin(p.path)}>
+                <button className="dock-x" title="즐겨찾기에서 제거" aria-label={`${sf?.name ?? p.name} 즐겨찾기에서 제거`} onClick={() => onUnpin(p.path)}>
                   ×
                 </button>
               </li>
@@ -289,19 +297,28 @@ export default function FavDock(props: Props) {
           const i = pinned.findIndex((x) => x.path === menu.path);
           const p = pinned[i];
           if (!p) return null;
+          const sf = smartOf(p);
+          // 스마트 폴더는 자리가 아니다 — 열기 · 편집만 두고 새 탭 · 경로 복사 · 색은 뺀다. 지운 것이면 까닭만 (비우면 메뉴가 구분선으로 시작한다)
+          const head: CtxEntry[] = p.smart
+            ? sf
+              ? [{ label: "열기", strong: true, run: () => onOpenSmart(sf) }, { label: "이름 · 조건 편집…", run: () => onEditSmart(sf) }]
+              : [{ label: "지운 스마트 폴더", disabled: true }]
+            : [
+                { label: "열기", strong: true, run: () => (p.file ? onOpenFile(p.path) : onGo(p.path)) },
+                ...(p.file ? [] : [{ label: "새 탭에서 열기", hint: "Ctrl+클릭", run: () => onGoNewTab(p.path) }]),
+                { label: "경로 복사", run: () => void navigator.clipboard.writeText(p.path).catch(() => {}) },
+                "sep",
+                { colors: colors.get(norm(p.path)), pick: (c) => pickColor(p.path, c) },
+              ];
           return (
             <ContextMenu
               onClose={() => setMenu(null)}
               menu={{
                 x: menu.x,
                 y: menu.y,
-                label: p.name,
+                label: sf?.name ?? p.name,
                 items: [
-                  { label: "열기", strong: true, run: () => (p.file ? onOpenFile(p.path) : onGo(p.path)) },
-                  ...(p.file ? [] : [{ label: "새 탭에서 열기", hint: "Ctrl+클릭", run: () => onGoNewTab(p.path) }]),
-                  { label: "경로 복사", run: () => void navigator.clipboard.writeText(p.path).catch(() => {}) },
-                  "sep",
-                  { colors: colors.get(norm(p.path)), pick: (c) => pickColor(p.path, c) },
+                  ...head,
                   "sep",
                   { label: "앞으로 옮기기", disabled: i === 0, run: () => onMovePin(i, i - 1) },
                   { label: "뒤로 옮기기", disabled: i === pinned.length - 1, run: () => onMovePin(i, i + 2) },
@@ -322,6 +339,7 @@ const DOCK_ICON = 32;
 /** 타일 그림 — 목록과 같은 아이콘 설정을 따른다.
  *  셸 아이콘은 그 크기로 뽑은 그림을 받는다 (격자와 같은 `i:<크기>:` 길) — 16px 비트맵을 늘리면 흐려진다 (2026.11.11). */
 function placeIcon(p: Place, ext: string, view: ViewPrefs) {
+  if (p.smart) return <SmartGlyph size={DOCK_ICON} />;
   const e = { isDir: !p.file, ext, path: p.path };
   const pack = view.icons === "pack" ? packIconUrl(e) : null;
   if (pack) return <img src={pack} width={DOCK_ICON} height={DOCK_ICON} alt="" draggable={false} />;

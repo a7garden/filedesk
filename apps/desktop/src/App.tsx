@@ -21,7 +21,7 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIconUrl, DEFAULT_VIEW, PALETTES, SIDE_IDS, SIDE_OFFABLE, TAG_LABEL, TILE_ICONS, type SideId, type Tile, type AppInfo, type AppPin, type Drive, type Place, type Places, type SavedNode, type Settings, type SmartFolder, type SmartScope, type TagColor, type Theme, type Palette as PaletteId, isPalette, type ViewPrefs } from "./api";
+import { api, appIconUrl, DEFAULT_VIEW, PALETTES, SIDE_IDS, SIDE_OFFABLE, TAG_LABEL, TILE_ICONS, type SideId, type Tile, type AppInfo, type AppPin, type Drive, type Place, type Places, type SavedNode, type Settings, type SmartFolder, type SmartScope, type TagColor, type Theme, type Palette as PaletteId, isPalette, smartPinPath, type ViewPrefs } from "./api";
 import Palette, { type FindScope, type PaletteItem } from "./Palette";
 import { newSmartId, scopeLabel, scopeOf, validSmart } from "./query";
 import SmartEditor from "./SmartEditor";
@@ -687,7 +687,11 @@ export default function App() {
   }, []);
   const deleteSmart = useCallback((id: string) => {
     setSmart((xs) => xs.filter((x) => x.id !== id));
+    // 즐겨찾기에 담아 둔 것도 걷는다 — 남기면 누를 것 없는 빈 타일이 된다
+    setPinned((ps) => (ps.some((x) => x.smart === id) ? ps.filter((x) => x.smart !== id) : ps));
     setSmartEdit(null);
+    // 그 스마트 폴더를 보던 칸은 모아 보기를 끝낸다 — 남기면 Ctrl+D 가 지운 것을 다시 담고, 머리의 「고치기」로 저장하면 되살아난다
+    window.dispatchEvent(new CustomEvent("fd:smart-gone", { detail: id }));
   }, []);
   // 칸의 「스마트 폴더로 저장」 · 스마트 폴더 머리의 「고치기」
   useEffect(() => {
@@ -730,6 +734,16 @@ export default function App() {
     setPinFlash((f) => ({ paths: items.map((i) => i.path), n: (f?.n ?? 0) + 1 }));
     setNotice({ text: items.length === 1 ? `「${baseName(items[0].path)}」 즐겨찾기에 추가함` : `${items.length}개 즐겨찾기에 추가함`, tone: "ok" });
   }, []);
+  /** 스마트 폴더를 즐겨찾기에 담는다 — 독 · 왼쪽 열 즐겨찾기에 폴더 · 파일과 나란히 선다. 이미 있으면 그대로 밝히기만.
+   *  2026.11.30 : 사용자 요청 「스마트 폴더도 쉽게 독에 추가」. 왼쪽 열 스마트 폴더 메뉴 · 스마트 폴더를 보며 Ctrl+D 로 더한다. */
+  const pinSmart = useCallback((f: SmartFolder) => {
+    // 목록에 없는 것(지운 스마트 폴더)은 담지 않는다 — 누를 것 없는 즐겨찾기가 된다
+    if (!smart.some((x) => x.id === f.id)) return;
+    const path = smartPinPath(f.id);
+    setPinned((ps) => (ps.some((x) => x.smart === f.id) ? ps : [...ps, { name: f.name, path, smart: f.id }]));
+    setPinFlash((x) => ({ paths: [path], n: (x?.n ?? 0) + 1 }));
+    setNotice({ text: `스마트 폴더 「${f.name}」 즐겨찾기에 추가함`, tone: "ok" });
+  }, [smart]);
   /** 「연결」에 더한다 — 폴더만 (파일은 자리가 아니다). 이미 있으면 그대로. at 은 끼울 자리(links 의 차례), 없으면 맨 끝.
    *  왼쪽 열은 같은 서버끼리 붙여 그리므로, 다른 서버의 폴더는 끼운 자리가 아니라 제 서버 묶음에 선다. */
   const addLinks = useCallback((paths: string[], at?: number) => {
@@ -1305,7 +1319,8 @@ export default function App() {
   const paletteItems = (): PaletteItem[] => {
     const go = (path: string) => () => navigate(active.id, path);
     const placesItems: PaletteItem[] = [
-      ...pinned.map((p) => ({
+      // 즐겨찾기에 담은 스마트 폴더는 아래 「스마트 폴더」 무리에 이미 있다
+      ...pinned.filter((p) => !p.smart).map((p) => ({
         id: `pin:${p.path}`,
         group: "위치" as const,
         label: p.name,
@@ -1491,8 +1506,10 @@ export default function App() {
           onOpenSmart={openSmart}
           onEditSmart={(f) => setSmartEdit({ folder: f, isNew: false })}
           onNewSmart={() => setSmartEdit({ folder: { id: newSmartId(), name: "", q: "", scope: { kind: "all" } }, isNew: true })}
+          onPinSmart={pinSmart}
           pinned={pinned}
-          onPinHere={() => pinMany([{ path: active.path, isDir: true }])}
+          // 「＋」는 Ctrl+D 와 같게 — 스마트 폴더를 보는 중이면 그 스마트 폴더를 담는다. 무엇을 보는지는 칸이 안다 (Pane pinHere)
+          onPinHere={() => window.dispatchEvent(new CustomEvent("fd:pin-here"))}
           onUnpin={unpin}
           onOpenFile={openPinnedFile}
           onMovePin={movePin}
@@ -1556,6 +1573,7 @@ export default function App() {
                   onOpenBeside={openBeside}
                   onToggleSplit={toggleSplit}
                   onPin={pinMany}
+                  onPinSmart={pinSmart}
                   notice={t.id === active.id ? notice : null}
                   clearNotice={() => setNotice(null)}
                   onGo={(p) => navigate(t.id, p)}
@@ -1599,6 +1617,9 @@ export default function App() {
           onGo={(p) => navigate(active.id, p)}
           onGoNewTab={(p) => openTab(p)}
           onOpenFile={openPinnedFile}
+          smart={smart}
+          onOpenSmart={openSmart}
+          onEditSmart={(f) => setSmartEdit({ folder: f, isNew: false })}
         />
       </div>
       {paletteOpen && <Palette items={paletteApps ? appItems(true) : [...paletteItems(), ...appItems(false)]} pinApps={paletteApps} onSearch={searchInPane} onClose={() => setPaletteOpen(false)} />}

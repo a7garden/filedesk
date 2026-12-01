@@ -2,6 +2,7 @@
 //
 // 목차
 //   FolderGlyph — 폴더 (채운 두 겹)
+//   SmartGlyph  — 스마트 폴더 (폴더 안에 돋보기)
 //   파일 아이콘 — 형식 표 FMT · 바탕 꼴(종이 · 딱지 문서 · 판) · 갈래별 그림 drawing · FileGlyph
 //   PlaceGlyph  — 왼쪽 열 자리 그림 (바탕화면 · 다운로드 · 문서 · 네트워크)
 //   Chevron     — 펼침 화살
@@ -15,6 +16,17 @@ export function FolderGlyph({ faint = false, size = 16 }: { faint?: boolean; siz
     <svg className={"glyph folder-glyph" + (faint ? " faint" : "")} width={size} height={size} viewBox="0 0 16 16" aria-hidden="true">
       <path d="M1.5 3.6c0-.6.5-1.1 1.1-1.1h3.3c.32 0 .62.14.83.38L7.9 4.1h5.5c.6 0 1.1.5 1.1 1.1v7.2c0 .6-.5 1.1-1.1 1.1H2.6c-.6 0-1.1-.5-1.1-1.1z" fill="var(--folder-back)" />
       <path d="M1.5 6.4c0-.6.5-1.1 1.1-1.1h10.8c.6 0 1.1.5 1.1 1.1v6c0 .6-.5 1.1-1.1 1.1H2.6c-.6 0-1.1-.5-1.1-1.1z" fill="var(--folder-front)" />
+    </svg>
+  );
+}
+
+/** 스마트 폴더 — 폴더 안에 돋보기. 왼쪽 열 · 즐겨찾기(독 32px)가 같이 쓴다. */
+export function SmartGlyph({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className="smart-glyph">
+      <path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-6.5a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z" fill="none" stroke="currentColor" strokeWidth="1.1" />
+      <circle cx="8" cy="9" r="2.2" fill="none" stroke="currentColor" strokeWidth="1.1" />
+      <path d="M9.6 10.6l1.8 1.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
     </svg>
   );
 }

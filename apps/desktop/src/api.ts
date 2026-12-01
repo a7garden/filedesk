@@ -78,7 +78,12 @@ export type Place = {
   label?: string;
   /** 「연결」 서버 줄에 보일 이름 — 같은 서버의 연결에 똑같이 적는다. IP(192.168.0.2)만으로는 어느 NAS 인지 몰랐다. 2026.11.24 */
   host?: string;
+  /** 즐겨찾기에 담은 스마트 폴더의 id — 이때 path 는 `smart:<id>` 로 자리를 가리지 않는 열쇠일 뿐이다 (smartPinPath).
+   *  이름은 스마트 폴더 목록에서 그때그때 읽는다 — 스마트 폴더 이름을 바꾸면 즐겨찾기도 따라간다. 2026.11.30 더했다 (사용자 요청). */
+  smart?: string;
 };
+/** 즐겨찾기에 담은 스마트 폴더의 열쇠 경로. 드라이브 · 공유 경로와 겹치지 않는다. */
+export const smartPinPath = (id: string) => `smart:${id}`;
 /** 드라이브 — 용량은 바이트, 모르면 0 (네트워크 · CD). */
 export type Drive = { path: string; label: string; kind: "fixed" | "removable" | "network" | "cd"; total: number; free: number };
 export type Places = { known: Place[]; drives: Drive[] };
