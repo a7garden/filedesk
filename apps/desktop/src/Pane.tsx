@@ -41,6 +41,7 @@ import EditionList, { editionKey } from "./EditionList";
 import IssueInbox from "./IssueInbox";
 import QueryBuilder from "./QueryBuilder";
 import { Chevron, FolderGlyph } from "./glyphs";
+import { isTileFresh, tileSeenOf } from "./tileNews";
 import ContextMenu, { type CtxEntry, type CtxMenuState } from "./ContextMenu";
 import GridView, { TILE } from "./GridView";
 import SizeLadder, { LAST_STEP, STEPS, stepOf } from "./SizeLadder";
@@ -95,6 +96,8 @@ type Props = {
   onTitle?: (title: string | null) => void;
   /** 보이는가 — 제 칸의 지금 탭. */
   visible: boolean;
+  /** 사이드바 「이 PC」 타일 폴더인가 — 들어가면 마지막으로 본 뒤 새로 들어온 항목을 강조한다 (tileNews). */
+  tileDir: boolean;
   /** 나눠 볼 때 칸 영역 안 자리(left · top · width · height). 안 나눴으면 null. */
   box: CSSProperties | null;
   /** 키보드를 받는 칸의 탭인가. */
@@ -292,6 +295,8 @@ export default function Pane(p: Props) {
   const [justOpened, setJustOpened] = useState<{ key: string; at: number } | null>(null);
   /** 읽기 차례 — 늦게 온 앞선 읽기가 새 폴더 목록을 덮지 않게. */
   const loadSeq = useRef(0);
+  /** entries 가 어느 폴더의 목록인가 — 폴더를 막 옮긴 그림에는 앞 폴더 목록이 아직 남아 있다 (타일 폴더의 새 항목). */
+  const listedFor = useRef<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   /** 너비를 끄는 열 — 그 열의 경계선을 진하게 둔다 (styles.css `.pane[data-resizing]`). */
@@ -399,6 +404,7 @@ export default function Pane(p: Props) {
         // 묶음이 곧 오면 한 번에 그린다 — 따로 그리면 줄이 한 번 접히며 움직인다. 늦으면 목록부터 (큰 폴더).
         const quick = await Promise.race([restP, new Promise<null>((r) => window.setTimeout(() => r(null), 120))]);
         if (seq !== loadSeq.current) return;
+        listedFor.current = path;
         setEntries(list);
         if (quick) {
           setGroups(quick[0]);
@@ -424,6 +430,7 @@ export default function Pane(p: Props) {
         }
       } catch (e) {
         if (seq !== loadSeq.current) return;
+        listedFor.current = path;
         setEntries([]);
         setGroups([]);
         const err = loadError(errText(e));
@@ -533,6 +540,18 @@ export default function Pane(p: Props) {
     scrollRef.current?.scrollTo(0, 0);
     load(false);
   }, [path, load]);
+
+  // 타일 폴더의 새 항목 — 마지막으로 본 뒤 새로 들어온 것을 들어가 있는 동안 옅게 칠한다 (tileNews · styles.css `.row.is-new`).
+  //   본 기록은 그리는 중에 잡는다 — 그리고 난 뒤에는 App 의 useTileNews 가 「지금 보는 폴더」를 본 것으로 고쳐 적는다.
+  //   칸이 보이게 될 때(탭 돌리기)도 새로 잡는다 — 숨어 있는 동안 들어온 것은 배지로 셌고 아직 안 본 것이다.
+  //   칠할 것은 들어온 뒤 처음 읽은 목록에서 한 번만 고른다 — 보는 동안 생긴 것 · 내가 이름을 바꾸거나 새로 만든 것까지 칠하지 않게.
+  const seenBase = useMemo(() => (p.visible && p.tileDir ? tileSeenOf(path) : null), [path, p.visible, p.tileDir]);
+  const [arrived, setArrived] = useState<{ base: Set<string>; paths: Set<string> } | null>(null);
+  useEffect(() => {
+    if (!seenBase || !entries || listedFor.current !== path) return;
+    setArrived((a) => (a?.base === seenBase ? a : { base: seenBase, paths: new Set(entries.filter((e) => isTileFresh(e, seenBase)).map((e) => e.path)) }));
+  }, [entries, seenBase, path]);
+  const isNew = (e: Entry) => !!seenBase && arrived?.base === seenBase && arrived.paths.has(e.path);
 
   useEffect(() => {
     let timer = 0;
@@ -2032,6 +2051,12 @@ export default function Pane(p: Props) {
       const n = rows[i];
       return n?.kind === "entry" && sel.has(n.e.path);
     };
+    // 타일 폴더의 새 항목이 이어져도 같게 — 옅은 바탕이 한 덩어리로 보인다
+    const newAt = (i: number) => {
+      const n = rows[i];
+      return n?.kind === "entry" && isNew(n.e);
+    };
+    const newHere = isNew(e);
     const joinUp = selected && selAt(index - 1);
     const joinDown = selected && selAt(index + 1);
     const g = r.group;
@@ -2062,7 +2087,8 @@ export default function Pane(p: Props) {
           (focus === e.path ? " focused" : "") +
           (r.depth ? " sub" : "") +
           (isOpen ? " open" : "") +
-          (fresh ? " appear" : "")
+          (fresh ? " appear" : "") +
+          (newHere ? " is-new" + (newAt(index - 1) ? " new-up" : "") + (newAt(index + 1) ? " new-down" : "") : "")
         }
         style={{ transform: `translateY(${start}px)` }}
         data-path={e.path}
@@ -2201,7 +2227,7 @@ export default function Pane(p: Props) {
         key={e.path}
         role="gridcell"
         aria-selected={selected}
-        className={"tile" + (selected ? " selected" : "") + (focus === e.path ? " focused" : "")}
+        className={"tile" + (selected ? " selected" : "") + (focus === e.path ? " focused" : "") + (isNew(e) ? " is-new" : "")}
         style={style}
         data-path={e.path}
         data-drop={e.isDir ? e.path : undefined}

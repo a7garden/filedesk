@@ -1193,6 +1193,27 @@ body.col-resizing * {
 .list.dense .row {
   height: 24px;
 }
+/* 2026.12.01 : 사용자 요청. 타일 폴더에 마지막으로 본 뒤 새로 들어온 것 (Pane · tileNews) — 들어가 있는 동안 옅은 강조색 바탕과 이름 앞 점.
+   굵게는 하지 않는다 — 폴더 이름이 이미 굵어 새 파일이 폴더처럼 읽힌다. 마우스 · 고른 · 놓을 자리 바탕이 이기도록 그 규칙들보다 앞에 둔다 */
+.row.is-new {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+/* 이어진 새 항목은 맞닿은 모서리를 각지게 — 이어 고른 줄(.row.selected.join-up)과 같게 한 덩어리로 */
+.row.is-new.new-up {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.row.is-new.new-down {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.row.is-new .twisty-space::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .row:hover {
   background: var(--hover);
 }
@@ -2176,6 +2197,31 @@ body.resizing-y * {
 }
 .known-tile.current .glyph {
   color: var(--accent);
+}
+/* 그림 자리 — 새 항목 배지를 그림 오른쪽 위에 겹친다. <i> 라 기울임만 푼다 (<span> 이면 위 `.known-tile span` 의 자르기에 배지가 잘린다) */
+.known-tile .tile-glyph {
+  position: relative;
+  display: inline-flex;
+  font-style: normal;
+}
+/* 마지막으로 연 뒤 새로 들어온 항목 수 (tileNews · Sidebar 「이 PC」) */
+.known-tile .tile-badge {
+  position: absolute;
+  top: -5px;
+  left: calc(100% - 7px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1.5px var(--side);
+  background: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .known-tile.drop-hover {
   background: var(--sel);
@@ -3241,6 +3287,20 @@ body.resizing-y * {
   border-radius: 8px;
   text-align: center;
   transition: background-color 0.08s ease;
+}
+/* 타일 폴더의 새 항목 — 목록 `.row.is-new` 와 같게, 점은 칸 왼쪽 위에 */
+.tile.is-new {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.tile.is-new::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 .tile:hover {
   background: var(--hover);

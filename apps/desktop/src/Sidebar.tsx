@@ -43,6 +43,8 @@
 //                「이 PC」에 함께 있던 타일과 드라이브 목록을 두 위젯으로 나눴고, 타일은 이름 · 그림을 바꾸고 지금 폴더를 더한다.
 //   2026.11.27 : 「연결」을 공유 한 줄씩으로 (사용자 지적 「자리가 확보가 안 된다」) — 서버 줄 · 들여쓰기를 걷고, 서버가 둘 이상일 때만 줄 끝에 서버 이름.
 //                즐겨찾기 · 연결 줄 사이에 끌어 놓으면 그 자리에 더한다 (사용자 요청). 줄 위에 놓으면 전처럼 그 폴더로 옮긴다.
+//   2026.12.01 : 타일 그림 위에 「마지막으로 연 뒤 새로 들어온 항목 수」 배지 (사용자 요청). 11.11 에 걷은 「들어온 곳」의 숫자와 달리
+//                따로 묶지 않고 타일 그 자리에 붙인다 — 열면 사라져 「아직 안 본 것이 있다」만 알린다 (셈은 tileNews.ts · App 이 넘긴다).
 // 항목마다 [data-drop] — 파일을 끌어다 놓으면 그 자리로 옮긴다.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -71,6 +73,8 @@ type Props = {
   view: ViewPrefs;
   /** 사이드바 편집 — 위젯 켜고 끄기 · 차례 · 타일을 고친다 (설정 › 사이드바와 같은 값). */
   setView: (f: (v: ViewPrefs) => ViewPrefs) => void;
+  /** 타일마다 마지막으로 본 뒤 새로 들어온 항목 수 (norm 경로 → 개수 · App 이 tileNews 로 센다). */
+  tileNews: Map<string, number>;
   current: string;
   onGo: (path: string) => void;
   onGoNewTab: (path: string) => void;
@@ -113,7 +117,7 @@ const LINK_CHECK = 60000;
 export default function Sidebar(props: Props) {
   const upd = useUpdateState();
   const newVersion = upd.update && (upd.phase === "available" || upd.phase === "downloading") ? upd.update.version : null;
-  const { places, links, onAddLinks, onUnlink, onRenameLinks, view, setView, current, onGo, onGoNewTab, settingsOpen, onSettings, smart, inbox, onOpenSmart, onEditSmart, onNewSmart, onPinSmart, apps, onLaunchApp, onUnpinApp, onAddApp, pinned, onPinHere, onUnpin, onOpenFile, onMovePin, fileDrag, onDupSmart, onDeleteSmart, onNotice } = props;
+  const { places, links, onAddLinks, onUnlink, onRenameLinks, view, setView, tileNews, current, onGo, onGoNewTab, settingsOpen, onSettings, smart, inbox, onOpenSmart, onEditSmart, onNewSmart, onPinSmart, apps, onLaunchApp, onUnpinApp, onAddApp, pinned, onPinHere, onUnpin, onOpenFile, onMovePin, fileDrag, onDupSmart, onDeleteSmart, onNotice } = props;
 
   // ───────── 오른쪽 메뉴 ─────────
   const [menu, setMenu] = useState<CtxMenuState | null>(null);
@@ -359,25 +363,36 @@ export default function Sidebar(props: Props) {
         <h2>이 PC</h2>
         {/* 타일 — 처음에는 바탕화면 · 다운로드 · 문서. 자리가 고정이라 손이 외운다. 편집에서 이름 · 그림을 바꾸고 더한다 */}
         <div className="known-grid">
-          {tiles.map((t) => (
-            <button
-              key={t.path}
-              className={"known-tile" + (norm(t.path) === here ? " current" : "")}
-              title={t.path}
-              {...nav(t.path)}
-              onContextMenu={(e) =>
-                openMenu(e, t.name, [
-                  ...placeItems(t.path),
-                  "sep",
-                  { label: "이름 · 그림 편집…", run: () => startEdit(t.path) },
-                  { label: "타일에서 제거", run: () => setTiles((ts) => ts.filter((x) => x.path !== t.path)) },
-                ])
-              }
-            >
-              <PlaceGlyph kind={t.icon} />
-              <span>{t.name}</span>
-            </button>
-          ))}
+          {tiles.map((t) => {
+            const fresh = tileNews.get(norm(t.path)) ?? 0;
+            return (
+              <button
+                key={t.path}
+                className={"known-tile" + (norm(t.path) === here ? " current" : "")}
+                title={fresh ? `${t.path}\n마지막으로 연 뒤 새 항목 ${fresh}개` : t.path}
+                {...nav(t.path)}
+                onContextMenu={(e) =>
+                  openMenu(e, t.name, [
+                    ...placeItems(t.path),
+                    "sep",
+                    { label: "이름 · 그림 편집…", run: () => startEdit(t.path) },
+                    { label: "타일에서 제거", run: () => setTiles((ts) => ts.filter((x) => x.path !== t.path)) },
+                  ])
+                }
+              >
+                {/* 그림 자리는 <i> — <span> 이면 이름 자르기(.known-tile span)에 같이 걸리고, 이름을 찾는 시험(e2e side-edit)이 두 칸씩 읽는다 */}
+                <i className="tile-glyph">
+                  <PlaceGlyph kind={t.icon} />
+                  {fresh > 0 && (
+                    <b className="tile-badge" aria-label={`새 항목 ${fresh}개`}>
+                      {fresh > 99 ? "99+" : fresh}
+                    </b>
+                  )}
+                </i>
+                <span>{t.name}</span>
+              </button>
+            );
+          })}
         </div>
       </section>
     ),

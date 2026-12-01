@@ -21,7 +21,7 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { api, appIconUrl, DEFAULT_VIEW, PALETTES, SIDE_IDS, SIDE_OFFABLE, TAG_LABEL, TILE_ICONS, type SideId, type Tile, type AppInfo, type AppPin, type Drive, type Place, type Places, type SavedNode, type Settings, type SmartFolder, type SmartScope, type TagColor, type Theme, type Palette as PaletteId, isPalette, smartPinPath, type ViewPrefs } from "./api";
+import { api, appIconUrl, DEFAULT_VIEW, defaultTiles, PALETTES, SIDE_IDS, SIDE_OFFABLE, sideOn, TAG_LABEL, TILE_ICONS, type SideId, type Tile, type AppInfo, type AppPin, type Drive, type Place, type Places, type SavedNode, type Settings, type SmartFolder, type SmartScope, type TagColor, type Theme, type Palette as PaletteId, isPalette, smartPinPath, type ViewPrefs } from "./api";
 import Palette, { type FindScope, type PaletteItem } from "./Palette";
 import { newSmartId, scopeLabel, scopeOf, validSmart } from "./query";
 import SmartEditor from "./SmartEditor";
@@ -31,6 +31,7 @@ import Pane from "./Pane";
 import { atStep, LAST_STEP, STEPS, stepOf } from "./SizeLadder";
 import SettingsPanel from "./SettingsPanel";
 import Sidebar from "./Sidebar";
+import { useTileNews } from "./tileNews";
 import TitleBar from "./TitleBar";
 import { useAutoUpdate, useUpdateState } from "./updater";
 import { warmViewers } from "./preload";
@@ -473,6 +474,15 @@ export default function App() {
   const split = leaves.length > 1;
   const fgLeaf = leaves.find((l) => l.key === focus) ?? leaves[0];
   const fg = fgLeaf.key;
+
+  // 타일 폴더의 새 항목 (tileNews) — 사이드바 배지와 칸의 새 항목 강조가 같은 기록을 본다.
+  //   타일은 사이드바와 같은 셈이다 (고친 적 없으면 바탕화면 · 다운로드 · 문서). 설정 · 자리 목록을 읽기 전에는 모른다(null) —
+  //   그때 기본 타일로 셈하면 고쳐 둔 타일의 기록을 「뺀 타일」로 알고 지운다.
+  const tilePaths = useMemo(() => (loaded ? ((view.tiles ?? (places ? defaultTiles(places.known) : null))?.map((t) => t.path) ?? null) : null), [loaded, view.tiles, places]);
+  const tileDirs = useMemo(() => new Set((tilePaths ?? []).map(norm)), [tilePaths]);
+  /** 칸마다 지금 보이는 폴더 — 보이는 타일 폴더는 본 것으로 적고 배지를 지운다 (나눠 보면 옆 칸도). */
+  const shownDirs = loaded ? leaves.map((l) => norm(tabs.find((t) => t.id === l.cur)?.path ?? "")).filter(Boolean) : [];
+  const tileNews = useTileNews(tilePaths, shownDirs, sideOn(view, "pc"));
 
   /** 칸 하나의 보기 크기를 바꾼다 (Ctrl+휠 · Ctrl+= / − · 아래 줄 눈금 · 오른쪽 메뉴 「보기」). 칸이 하나면 설정의 크기를 바꾼다. */
   const zoomPane = useCallback(
@@ -1496,6 +1506,7 @@ export default function App() {
           onRenameLinks={renameLinks}
           view={view}
           setView={setView}
+          tileNews={tileNews}
           current={active.path}
           onGo={(p) => navigate(active.id, p)}
           onGoNewTab={(p) => openTab(p)}
@@ -1558,6 +1569,7 @@ export default function App() {
                   key={t.id}
                   tab={t}
                   visible={at?.leaf.cur === t.id}
+                  tileDir={tileDirs.has(norm(t.path))}
                   box={split && at ? boxOf(paneRect(at)) : null}
                   active={t.id === active.id}
                   onFocusPane={() => key !== fg && setFocus(key)}
