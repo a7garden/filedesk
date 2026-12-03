@@ -1338,7 +1338,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fd-cli"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "clap",
  "fd-content",
@@ -1350,7 +1350,7 @@ dependencies = [
 
 [[package]]
 name = "fd-content"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "fd-core",
  "fd-index",
@@ -1360,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "fd-core"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "blake3",
  "calamine",
@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "fd-index"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "fd-core",
  "notify",
@@ -1386,7 +1386,7 @@ dependencies = [
 
 [[package]]
 name = "fd-indexd"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "fd-core",
  "fd-index",
@@ -1399,7 +1399,7 @@ dependencies = [
 
 [[package]]
 name = "fd-shell"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "png 0.17.16",
  "windows 0.61.3",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "filedesk-desktop"
-version = "0.1.29"
+version = "0.1.30"
 dependencies = [
  "fd-content",
  "fd-core",
