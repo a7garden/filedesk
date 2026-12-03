@@ -7,6 +7,7 @@
 //!   4. 「문서 본문까지」면 본문 색인에서 더한다. 한 글자 말뿐이라 좁힐 수 없으면 그 자리 훑기가 본문을 읽는다.
 //!
 //! 2026.11.12 : 처음 씀.
+//! 2026.12.03 : 켤 때 느림 — 본문 색인은 화면이 선 뒤(`CONTENT_DELAY`) 낮은 우선순위로 연다.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -22,6 +23,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 type CmdResult<T> = Result<T, String>;
+
+/// 켠 뒤 본문 색인을 열기까지. 2026.12.03 : 켜자마자 문서 3만 개 목록을 서비스에서 받아 견주고 · 바뀐 문서를 뽑기 시작해,
+/// 창 · 첫 폴더 · 아이콘을 읽는 동안 CPU 와 디스크를 함께 썼다 (막 부팅해 디스크가 식었을 때 더 컸다). 본문 찾기만 그만큼 늦게 선다.
+const CONTENT_DELAY: Duration = Duration::from_secs(15);
 
 /// 앱이 들고 있는 색인 상태.
 #[derive(Default)]
@@ -73,6 +78,8 @@ impl IndexHub {
     pub fn start(app: &AppHandle) {
         let app = app.clone();
         let _ = std::thread::Builder::new().name("fd-index-hub".into()).spawn(move || {
+            // 이 스레드는 끝까지 뒤에서 돈다 (문서 견주기 · 5초마다 바뀐 것 따라가기) — CPU · 디스크 우선순위를 낮춘다
+            fd_shell::system::background_thread();
             let hub = app.state::<IndexHub>();
             let exclude = load_exclude();
             *hub.exclude.lock().unwrap() = exclude.clone();
@@ -81,6 +88,7 @@ impl IndexHub {
             } else {
                 hub.start_local(&exclude);
             }
+            std::thread::sleep(CONTENT_DELAY);
             match (fd_content::default_dir(), base_dir()) {
                 (Some(dir), Some(base)) => match ContentIndex::open(&dir, true) {
                     Ok(ix) => {
@@ -370,6 +378,9 @@ pub fn run_query(hub: &IndexHub, a: QueryArgs, generation: Option<u64>) -> Query
         if r.content_status.as_ref().is_some_and(|s| s.queued > 0) {
             r.partial = true;
         }
+    } else if a.content && !spec.terms.is_empty() && hub.worker().is_none() && hub.content_error.lock().unwrap().is_none() {
+        // 본문 색인을 아직 여는 중 (켠 직후 `CONTENT_DELAY`) — 다 찾은 것처럼 보이지 않게
+        r.partial = true;
     }
 
     if r.items.len() > limit {

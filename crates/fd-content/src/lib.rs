@@ -7,15 +7,18 @@
 //! 사용자 권한으로만 돈다 (관리자 서비스는 파일 내용을 열지 않는다). 자리는 `%LOCALAPPDATA%\kr.seesun.filedesk\content`.
 //! 색인은 투영일 뿐이라 지워도 다시 만든다. 쓰는 쪽은 앱 하나, 명령줄은 읽기만 한다.
 //! 2026.11.12 : 처음 씀.
+//! 2026.12.03 : 켤 때 느림 — 담긴 문서의 (고친 때, 크기)를 장부(`filedesk-ledger.tsv`)에 따로 두고, 조각 합치기 규칙을 바꿨다 (`open`).
 
 pub mod queue;
 pub mod tokenizer;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tantivy::collector::TopDocs;
 use tantivy::directory::MmapDirectory;
+use tantivy::merge_policy::LogMergePolicy;
 use tantivy::query::{BooleanQuery, Occur, PhraseQuery, Query, TermQuery};
 use tantivy::schema::{Field, IndexRecordOption, STORED, STRING, Schema, TEXT, Value};
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Term, doc};
@@ -24,6 +27,8 @@ pub use queue::{ContentStatus, Worker};
 
 /// 색인 판 — 칸을 바꾸면 올린다 (다른 판 색인은 지우고 다시 만든다).
 const SCHEMA_VERSION: &str = "1";
+/// 담긴 문서의 (고친 때, 크기) 장부. 첫 줄은 그 장부를 쓴 commit 번호, 그 뒤로 `열쇠 \t 고친 때 \t 크기`.
+const LEDGER: &str = "filedesk-ledger.tsv";
 
 /// 본문 색인 자리.
 pub fn default_dir() -> Option<PathBuf> {
@@ -65,6 +70,10 @@ pub struct ContentIndex {
     index: Index,
     reader: IndexReader,
     writer: Option<Mutex<IndexWriter>>,
+    /// 쓰는 쪽만 — 열쇠 → (고친 때, 크기). 늘 쓰기 잠금(`writer`)을 쥔 채 고쳐 commit 과 어긋나지 않게 한다.
+    /// 2026.12.03 : 켤 때마다 문서 3만 개를 견주며 저장된 본문(200MB)을 하나씩 풀었다 (데운 상태 1.4초 · 식은 디스크면 그만큼 읽기).
+    ledger: Option<Mutex<HashMap<String, (i64, u64)>>>,
+    dir: PathBuf,
     f: Fields,
 }
 
@@ -95,12 +104,87 @@ impl ContentIndex {
             let _ = std::fs::write(&stamp, SCHEMA_VERSION);
         }
         let reader = index.reader_builder().reload_policy(ReloadPolicy::OnCommitWithDelay).try_into().map_err(err)?;
-        let writer = if writable { Some(Mutex::new(index.writer_with_num_threads(1, 50_000_000).map_err(err)?)) } else { None };
-        Ok(ContentIndex { index, reader, writer, f })
+        let writer = if writable {
+            let w: IndexWriter = index.writer_with_num_threads(1, 50_000_000).map_err(err)?;
+            // 2026.12.03 : 기본 규칙은 문서 1만 개 아래 조각을 모두 한 층으로 보아, 작은 commit 8번마다 260MB 조각(9,975개)까지
+            //   통째로 다시 썼다 (실측 2.8초 동안 디스크를 크게 쓴다 · 바꾼 뒤 0.0004초). 담는 동안 20초마다 commit 하니 켠 직후에 잦았다.
+            //   층을 문서 100개부터 나눠 비슷한 크기끼리만 합치고, 지운 문서가 30% 넘은 조각은 비운다.
+            let mut p = LogMergePolicy::default();
+            p.set_min_layer_size(100);
+            p.set_del_docs_ratio_before_merge(0.3);
+            w.set_merge_policy(Box::new(p));
+            Some(Mutex::new(w))
+        } else {
+            None
+        };
+        let ix = ContentIndex { index, reader, writer, ledger: None, dir: dir.to_path_buf(), f };
+        if !writable {
+            return Ok(ix);
+        }
+        let ledger = ix.load_ledger().unwrap_or_else(|| {
+            let m = ix.scan_ledger();
+            let _ = ix.save_ledger(&m, ix.index.load_metas().map(|x| x.opstamp).unwrap_or(0));
+            m
+        });
+        Ok(ContentIndex { ledger: Some(Mutex::new(ledger)), ..ix })
     }
 
     fn key(path: &str) -> String {
         fd_index::norm(path)
+    }
+
+    /// 장부를 읽는다 — 색인의 마지막 commit 과 같은 번호일 때만 (다르면 쓰다 꺼진 것이라 믿지 않는다).
+    fn load_ledger(&self) -> Option<HashMap<String, (i64, u64)>> {
+        let s = std::fs::read_to_string(self.dir.join(LEDGER)).ok()?;
+        let mut lines = s.lines();
+        let stamp: u64 = lines.next()?.trim().parse().ok()?;
+        if stamp != self.index.load_metas().ok()?.opstamp {
+            return None;
+        }
+        let mut m = HashMap::new();
+        for l in lines {
+            // 오른쪽부터 나눈다 — 열쇠(경로)에 탭이 있어도 숫자 둘은 끝에 있다
+            let mut it = l.rsplitn(3, '\t');
+            let (Some(size), Some(modified), Some(key)) = (it.next(), it.next(), it.next()) else { continue };
+            if let (Ok(modified), Ok(size)) = (modified.parse(), size.parse()) {
+                m.insert(key.to_string(), (modified, size));
+            }
+        }
+        Some(m)
+    }
+
+    /// 장부가 없거나 믿을 수 없을 때 — 담긴 문서를 한 번 차례로 읽어 만든다 (처음 한 번 · 꺼지며 어긋난 뒤).
+    fn scan_ledger(&self) -> HashMap<String, (i64, u64)> {
+        let mut m = HashMap::new();
+        let searcher = self.reader.searcher();
+        for seg in searcher.segment_readers() {
+            let Ok(store) = seg.get_store_reader(10) else { continue };
+            for d in store.iter::<TantivyDocument>(seg.alive_bitset()).flatten() {
+                let key = d.get_first(self.f.key).and_then(|v| v.as_str());
+                let modified = d.get_first(self.f.modified).and_then(|v| v.as_i64());
+                let size = d.get_first(self.f.size).and_then(|v| v.as_u64());
+                if let (Some(k), Some(mo), Some(sz)) = (key, modified, size) {
+                    m.insert(k.to_string(), (mo, sz));
+                }
+            }
+        }
+        m
+    }
+
+    /// 다 쓴 뒤 이름을 바꾼다 — 쓰다 꺼져도 반쪽 장부가 남지 않게.
+    fn save_ledger(&self, m: &HashMap<String, (i64, u64)>, stamp: u64) -> std::io::Result<()> {
+        use std::fmt::Write as _;
+        let mut s = String::with_capacity(m.len() * 100);
+        let _ = writeln!(s, "{stamp}");
+        for (k, (mo, sz)) in m {
+            if !k.contains('\n') {
+                let _ = writeln!(s, "{k}\t{mo}\t{sz}");
+            }
+        }
+        let file = self.dir.join(LEDGER);
+        let tmp = self.dir.join(format!("{LEDGER}.tmp"));
+        std::fs::write(&tmp, s)?;
+        std::fs::rename(tmp, file)
     }
 
     /// 문서 하나를 넣거나 바꾼다.
@@ -111,13 +195,16 @@ impl ContentIndex {
         w.delete_term(Term::from_field_text(self.f.key, &key));
         w.add_document(doc!(
             self.f.path => path,
-            self.f.key => key,
+            self.f.key => key.clone(),
             self.f.modified => modified,
             self.f.size => size,
             self.f.grams => tokenizer::index_text(text),
             self.f.body => text,
         ))
         .map_err(err)?;
+        if let Some(l) = &self.ledger {
+            l.lock().map_err(err)?.insert(key, (modified, size));
+        }
         Ok(())
     }
 
@@ -125,14 +212,25 @@ impl ContentIndex {
         if let Some(w) = &self.writer
             && let Ok(w) = w.lock()
         {
-            w.delete_term(Term::from_field_text(self.f.key, &Self::key(path)));
+            let key = Self::key(path);
+            w.delete_term(Term::from_field_text(self.f.key, &key));
+            if let Some(l) = &self.ledger
+                && let Ok(mut l) = l.lock()
+            {
+                l.remove(&key);
+            }
         }
     }
 
-    /// 바뀐 것을 디스크에 쓴다 — 찾기에 보이는 때.
+    /// 바뀐 것을 디스크에 쓴다 — 찾기에 보이는 때. 장부도 그 commit 번호로 함께 쓴다.
     pub fn commit(&self) -> Result<(), String> {
         let Some(w) = &self.writer else { return Ok(()) };
-        w.lock().map_err(err)?.commit().map_err(err)?;
+        let mut w = w.lock().map_err(err)?;
+        let stamp = w.commit().map_err(err)?;
+        if let Some(l) = &self.ledger {
+            let l = l.lock().map_err(err)?;
+            self.save_ledger(&l, stamp).map_err(err)?;
+        }
         Ok(())
     }
 
@@ -144,8 +242,11 @@ impl ContentIndex {
         searcher.doc(*addr).ok()
     }
 
-    /// 담긴 문서의 (고친 때, 크기). 없으면 None.
+    /// 담긴 문서의 (고친 때, 크기). 없으면 None. 쓰는 쪽은 장부에서, 읽기만 하는 쪽은 저장된 문서에서.
     pub fn lookup(&self, path: &str) -> Option<(i64, u64)> {
+        if let Some(l) = &self.ledger {
+            return l.lock().ok()?.get(&Self::key(path)).copied();
+        }
         let d = self.doc_of(path)?;
         let m = d.get_first(self.f.modified).and_then(|v| v.as_i64())?;
         let s = d.get_first(self.f.size).and_then(|v| v.as_u64())?;
@@ -207,7 +308,12 @@ impl ContentIndex {
         let Some(w) = &self.writer else { return Ok(()) };
         let mut w = w.lock().map_err(err)?;
         w.delete_all_documents().map_err(err)?;
-        w.commit().map_err(err)?;
+        let stamp = w.commit().map_err(err)?;
+        if let Some(l) = &self.ledger {
+            let mut l = l.lock().map_err(err)?;
+            l.clear();
+            self.save_ledger(&l, stamp).map_err(err)?;
+        }
         Ok(())
     }
 
@@ -253,6 +359,17 @@ mod tests {
         ix.reader.reload().unwrap();
         assert!(names(&["산림재난"]).is_empty());
         assert_eq!(ix.count(), 2);
+        drop(ix);
+        // 다시 열면 장부에서 — 본문을 풀지 않고 같은 답
+        let ix = ContentIndex::open(&dir, true).unwrap();
+        assert_eq!(ix.lookup(r"C:\가\계획.hwpx"), Some((21, 201)));
+        assert_eq!(ix.lookup(r"C:\가\보고.docx"), None);
+        drop(ix);
+        // 장부가 commit 과 어긋나면(쓰다 꺼짐) 믿지 않고 담긴 문서에서 다시 만든다
+        std::fs::write(dir.join(LEDGER), "999999\nc:\\가\\보고.docx\t10\t100\n").unwrap();
+        let ix = ContentIndex::open(&dir, true).unwrap();
+        assert_eq!(ix.lookup(r"C:\가\보고.docx"), None);
+        assert_eq!(ix.lookup(r"C:\가\다른.txt"), Some((30, 300)));
         drop(ix);
         let _ = std::fs::remove_dir_all(&dir);
     }
